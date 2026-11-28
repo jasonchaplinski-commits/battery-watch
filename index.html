@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1116">
+<title>Battery Watch</title>
+<style>
+  :root{
+    --bg:#0b1116; --card:#141c23; --card2:#1a242d; --line:#25313b;
+    --text:#e8eef2; --muted:#8a9aa6; --accent:#2ad4c6; --good:#3ddc84;
+    --warn:#ffb020; --bad:#ff5a5f; --volt:#ffd23f; --temp:#c77dff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+  header{padding:18px 18px 6px;display:flex;align-items:center;justify-content:space-between}
+  header h1{font-size:20px;margin:0;letter-spacing:.2px}
+  header .sub{font-size:12px;color:var(--muted)}
+  main{padding:8px 14px 90px;max-width:640px;margin:0 auto}
+  .tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 14px 10px;max-width:640px;margin:0 auto}
+  .tab{flex:0 0 auto;padding:9px 14px;border-radius:999px;background:var(--card);border:1px solid var(--line);
+    color:var(--muted);font-size:14px;cursor:pointer;white-space:nowrap}
+  .tab.on{background:var(--accent);color:#062420;border-color:var(--accent);font-weight:600}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:12px}
+  .row{display:flex;gap:10px}
+  .row>*{flex:1}
+  .label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
+  .big{font-size:56px;font-weight:700;line-height:1;margin:6px 0 4px;font-variant-numeric:tabular-nums}
+  .mid{font-size:28px;white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums}
+  .small{font-size:13px;color:var(--muted);line-height:1.45}
+  .pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600}
+  .p-good{background:#123d27;color:var(--good)} .p-warn{background:#3d2e0c;color:var(--warn)}
+  .p-bad{background:#3d1416;color:var(--bad)} .p-info{background:#0f3533;color:var(--accent)}
+  .p-mute{background:#1f2932;color:var(--muted)}
+  .bar{height:10px;border-radius:6px;background:var(--card2);overflow:hidden;margin-top:10px}
+  .bar>i{display:block;height:100%;border-radius:6px;background:var(--good);transition:width .5s}
+  .three .mid{font-size:22px}
+  .tile{background:var(--card2);border-radius:12px;padding:12px}
+  button{font:inherit;border:0;border-radius:12px;padding:13px 16px;font-weight:600;cursor:pointer}
+  .btn{background:var(--accent);color:#062420;width:100%}
+  .btn2{background:var(--card2);color:var(--text);border:1px solid var(--line)}
+  .btnrow{display:flex;gap:8px;margin-top:10px}
+  .btnrow button{flex:1}
+  select,input{font:inherit;background:var(--card2);color:var(--text);border:1px solid var(--line);
+    border-radius:10px;padding:10px;width:100%}
+  .field{margin:10px 0}
+  .muted{color:var(--muted)}
+  .log{font-size:13px;font-variant-numeric:tabular-nums}
+  .log div{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)}
+  .hide{display:none!important}
+  .status{font-size:13px;color:var(--muted);text-align:center;margin:6px 0 12px}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--muted);margin-right:6px}
+  .dot.on{background:var(--good);box-shadow:0 0 8px var(--good)}
+  .cmp{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted);
+    border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+  footer{position:fixed;bottom:0;left:0;right:0;text-align:center;font-size:11px;color:var(--muted);
+    padding:10px;background:linear-gradient(transparent,var(--bg) 40%)}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Battery Watch</h1><div class="sub">Reads Ancel BS300 / BS200 starters directly</div></div>
+  <button class="btn2" id="addBtn" style="width:auto;padding:9px 12px">+ Add</button>
+</header>
+
+<div class="tabs" id="tabs"></div>
+
+<main>
+  <div id="unsupported" class="card hide">
+    <b>Bluetooth isn't available in this browser.</b>
+    <p class="small">Open this page in <b>Chrome</b> on Android or Windows. iPhone browsers don't support web Bluetooth.</p>
+  </div>
+
+  <div id="empty" class="card hide">
+    <b>No devices yet</b>
+    <p class="small">Turn off Bluetooth in the Ancel app first (or close it), get close to the vehicle, then tap
+      <b>+ Add</b> and pick the starter (the BS300 shows up as <b>"Engine Booster"</b>).</p>
+  </div>
+
+  <div id="dev" class="hide">
+    <div class="status" id="status"><span class="dot" id="dot"></span><span id="statusText">Not connected</span></div>
+
+    <!-- Car battery -->
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span class="label">Car battery</span><span class="pill p-mute" id="statePill">—</span>
+      </div>
+      <div class="big" id="soc">—</div>
+      <div class="small" id="socNote">Connect to read the battery.</div>
+      <div class="bar"><i id="socBar" style="width:0"></i></div>
+      <div class="row" style="margin-top:12px">
+        <div class="tile"><div class="label">Voltage</div><div class="mid" style="color:var(--volt)" id="volt">—</div></div>
+        <div class="tile"><div class="label">Confidence</div><div class="mid" id="conf" style="font-size:22px">—</div></div>
+      </div>
+      <div class="cmp"><span>Ancel's estimate</span><span id="ancel">—</span></div>
+    </div>
+
+    <!-- Starter -->
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span class="label">Super starter</span><span class="pill p-mute" id="heatPill">—</span>
+      </div>
+      <div class="row three" style="margin-top:10px">
+        <div class="tile"><div class="label">Charge</div><div class="mid" style="color:var(--accent)" id="sSoc">—</div></div>
+        <div class="tile"><div class="label">Voltage</div><div class="mid" style="color:var(--volt)" id="sVolt">—</div></div>
+        <div class="tile"><div class="label">Under hood</div><div class="mid" style="color:var(--temp)" id="temp">—</div></div>
+      </div>
+      <div class="small" style="margin-top:10px" id="heatNote"></div>
+    </div>
+
+    <div class="btnrow">
+      <button class="btn" id="connBtn">Connect</button>
+    </div>
+    <div class="btnrow">
+      <button class="btn2" id="setBtn">Settings</button>
+      <button class="btn2" id="logBtn">Resting log</button>
+    </div>
+
+    <!-- Settings -->
+    <div class="card hide" id="setCard" style="margin-top:12px">
+      <div class="field"><div class="label">Name</div><input id="nameIn"></div>
+      <div class="field"><div class="label">Battery type (check the battery label)</div>
+        <select id="typeIn">
+          <option value="flooded">Regular flooded lead-acid</option>
+          <option value="efb">EFB</option>
+          <option value="agm">AGM</option>
+        </select></div>
+      <div class="btnrow"><button class="btn" id="saveBtn">Save</button>
+        <button class="btn2" id="delBtn" style="color:var(--bad)">Remove</button></div>
+    </div>
+
+    <!-- Log -->
+    <div class="card hide" id="logCard" style="margin-top:12px">
+      <div class="label">Resting readings (engine off, not charging)</div>
+      <p class="small">Saved on this phone, about one every 10 minutes while the app is open. A battery that rests lower and lower over weeks is wearing out.</p>
+      <div class="log" id="log"></div>
+    </div>
+  </div>
+</main>
+<footer>Read-only: this app only asks the starter for readings. Created by Jason Chaplinski.</footer>
+
+<script>
+/* ---------- AES-128 (single block, no padding) ---------- */
+const AES = (() => {
+  const S = new Uint8Array(256), Si = new Uint8Array(256);
+  // build S-box
+  let p = 1, q = 1;
+  do {
+    p = p ^ ((p << 1) & 0xff) ^ (p & 0x80 ? 0x1b : 0);
+    q ^= q << 1; q ^= q << 2; q ^= q << 4; q &= 0xff; if (q & 0x80) q ^= 0x09;
+    const x = q ^ ((q << 1 | q >> 7) & 0xff) ^ ((q << 2 | q >> 6) & 0xff) ^ ((q << 3 | q >> 5) & 0xff) ^ ((q << 4 | q >> 4) & 0xff);
+    S[p] = (x ^ 0x63) & 0xff;
+  } while (p !== 1);
+  S[0] = 0x63;
+  for (let i = 0; i < 256; i++) Si[S[i]] = i;
+  const xt = b => ((b << 1) ^ (b & 0x80 ? 0x1b : 0)) & 0xff;
+  const mul = (a, b) => { let r = 0; while (b) { if (b & 1) r ^= a; a = xt(a); b >>= 1; } return r; };
+  function expand(key) {
+    const w = new Uint8Array(176); w.set(key);
+    let rcon = 1;
+    for (let i = 16; i < 176; i += 4) {
+      let t = w.slice(i - 4, i);
+      if (i % 16 === 0) {
+        t = [S[t[1]] ^ rcon, S[t[2]], S[t[3]], S[t[0]]];
+        rcon = xt(rcon);
+      }
+      for (let j = 0; j < 4; j++) w[i + j] = w[i - 16 + j] ^ t[j];
+    }
+    return w;
+  }
+  function encrypt(key, input) {
+    const w = expand(key), s = Uint8Array.from(input);
+    const addRK = r => { for (let i = 0; i < 16; i++) s[i] ^= w[r * 16 + i]; };
+    addRK(0);
+    for (let r = 1; r <= 10; r++) {
+      for (let i = 0; i < 16; i++) s[i] = S[s[i]];
+      const t = Uint8Array.from(s);
+      for (let c = 0; c < 4; c++) for (let row = 0; row < 4; row++) s[c * 4 + row] = t[((c + row) % 4) * 4 + row];
+      if (r < 10) for (let c = 0; c < 4; c++) {
+        const a = s.slice(c * 4, c * 4 + 4);
+        s[c*4]   = mul(a[0],2)^mul(a[1],3)^a[2]^a[3];
+        s[c*4+1] = a[0]^mul(a[1],2)^mul(a[2],3)^a[3];
+        s[c*4+2] = a[0]^a[1]^mul(a[2],2)^mul(a[3],3);
+        s[c*4+3] = mul(a[0],3)^a[1]^a[2]^mul(a[3],2);
+      }
+      addRK(r);
+    }
+    return s;
+  }
+  function decrypt(key, input) {
+    const w = expand(key), s = Uint8Array.from(input);
+    const addRK = r => { for (let i = 0; i < 16; i++) s[i] ^= w[r * 16 + i]; };
+    addRK(10);
+    for (let r = 9; r >= 0; r--) {
+      const t = Uint8Array.from(s);
+      for (let c = 0; c < 4; c++) for (let row = 0; row < 4; row++) s[((c + row) % 4) * 4 + row] = t[c * 4 + row];
+      for (let i = 0; i < 16; i++) s[i] = Si[s[i]];
+      addRK(r);
+      if (r > 0) for (let c = 0; c < 4; c++) {
+        const a = s.slice(c * 4, c * 4 + 4);
+        s[c*4]   = mul(a[0],14)^mul(a[1],11)^mul(a[2],13)^mul(a[3],9);
+        s[c*4+1] = mul(a[0],9)^mul(a[1],14)^mul(a[2],11)^mul(a[3],13);
+        s[c*4+2] = mul(a[0],13)^mul(a[1],9)^mul(a[2],14)^mul(a[3],11);
+        s[c*4+3] = mul(a[0],11)^mul(a[1],13)^mul(a[2],9)^mul(a[3],14);
+      }
+    }
+    return s;
+  }
+  return { encrypt, decrypt };
+})();
+
+/* ---------- Ancel protocol (BM300 Pro / BS200 / BS300 family) ---------- */
+const KEY = new Uint8Array([108,101,97,103,101,110,100,255,254,48,49,48,48,48,48,64]);
+const SVC = '0000fff0-0000-1000-8000-00805f9b34fb';
+const WR  = '0000fff3-0000-1000-8000-00805f9b34fb';
+const NT  = '0000fff4-0000-1000-8000-00805f9b34fb';
+const REQ_REALTIME = AES.encrypt(KEY, Uint8Array.from([0xd1,0x55,0x07,0,0,0,0,0,0,0,0,0,0,0,0,0]));
+
+function decodePacket(bytes) {
+  const out = new Uint8Array(bytes.length);
+  for (let i = 0; i + 16 <= bytes.length; i += 16) out.set(AES.decrypt(KEY, bytes.slice(i, i + 16)), i);
+  return out;
+}
+function parseRealtime(p) {
+  if (p[0] !== 0xd1 || p[1] !== 0x55 || p[2] !== 0x07 || p[3] === 0xff) return null;
+  const u16 = i => (p[i] << 8) | p[i + 1];
+  const r = { ancelPct: p[6], volt: u16(7) / 100, state: p[5] };
+  if (p.length >= 32) {            // BS200/BS300 super starter layout
+    r.tempC = u16(9);
+    r.starterPct = u16(11);
+    r.starterVolt = u16(13) / 100;
+  } else {                          // plain BM300 Pro layout
+    r.tempC = (p[3] === 1 ? -1 : 1) * p[4];
+  }
+  return r;
+}
+
+/* ---------- Battery math ---------- */
+// Resting (open-circuit) voltage -> state of charge, 12V lead-acid at ~25C
+const CURVES = {
+  flooded: [[12.73,100],[12.62,90],[12.50,80],[12.37,70],[12.24,60],[12.10,50],[11.96,40],[11.81,30],[11.66,20],[11.51,10],[11.31,0]],
+  efb:     [[12.78,100],[12.66,90],[12.54,80],[12.41,70],[12.28,60],[12.14,50],[12.00,40],[11.85,30],[11.70,20],[11.55,10],[11.35,0]],
+  agm:     [[12.85,100],[12.75,90],[12.62,80],[12.50,70],[12.37,60],[12.24,50],[12.10,40],[11.96,30],[11.81,20],[11.66,10],[11.51,0]],
+};
+function socFromVolt(v, type, tempC) {
+  // lead-acid resting voltage drops slightly when cold; correct to 25C (~0.0028 V/C for a 12V battery)
+  if (typeof tempC === 'number') v += (25 - tempC) * 0.0028 * 0.25;
+  const c = CURVES[type] || CURVES.flooded;
+  if (v >= c[0][0]) return 100;
+  if (v <= c[c.length - 1][0]) return 0;
+  for (let i = 0; i < c.length - 1; i++) {
+    const [v1, s1] = c[i], [v2, s2] = c[i + 1];
+    if (v <= v1 && v >= v2) return Math.round(s2 + (v - v2) / (v1 - v2) * (s1 - s2));
+  }
+  return 0;
+}
+const CHARGING_V = 13.3, SURFACE_V = 12.95;
+
+/* ---------- Storage ---------- */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+let devices = store.get('bw_devices', []);   // [{id, name, type}]
+let current = store.get('bw_current', null);
+const meta = id => store.get('bw_meta_' + id, { lastCharging: 0, lastRestLog: 0, log: [], last: null });
+const saveMeta = (id, m) => store.set('bw_meta_' + id, m);
+
+/* ---------- UI ---------- */
+const $ = id => document.getElementById(id);
+const fmtF = c => Math.round(c * 9 / 5 + 32) + '°F';
+const ago = t => {
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return 'just now'; if (m < 60) return m + ' min ago';
+  const h = Math.round(m / 60); if (h < 48) return h + ' h ago';
+  return Math.round(h / 24) + ' days ago';
+};
+function pill(el, text, cls) { el.textContent = text; el.className = 'pill ' + cls; }
+
+function renderTabs() {
+  $('tabs').innerHTML = '';
+  devices.forEach(d => {
+    const b = document.createElement('div');
+    b.className = 'tab' + (d.id === current ? ' on' : '');
+    b.textContent = d.name;
+    b.onclick = () => { if (conn && conn.id !== d.id) disconnect(); current = d.id; store.set('bw_current', current); render(); };
+    $('tabs').appendChild(b);
+  });
+}
+
+function render() {
+  renderTabs();
+  const d = devices.find(x => x.id === current);
+  $('empty').classList.toggle('hide', !!d || !navigator.bluetooth);
+  $('dev').classList.toggle('hide', !d);
+  if (!d) return;
+  const m = meta(d.id), r = m.last;
+  const live = conn && conn.id === d.id;
+  $('dot').className = 'dot' + (live ? ' on' : '');
+  $('statusText').textContent = live ? 'Connected — live' : (lastMsg || (r ? 'Last reading ' + ago(r.t) : 'Not connected'));
+  $('connBtn').textContent = live ? 'Disconnect' : 'Connect';
+  if (!r) { ['soc','volt','conf','ancel','sSoc','sVolt','temp'].forEach(k => $(k).textContent = '—'); return; }
+
+  $('volt').textContent = r.volt.toFixed(2) + ' V';
+  $('ancel').textContent = r.ancelPct + '%';
+  const sinceCharge = Date.now() - (m.lastCharging || 0);
+
+  if (r.volt >= CHARGING_V) {
+    pill($('statePill'), 'Charging', 'p-info');
+    const lastRest = m.log[m.log.length - 1];
+    $('soc').textContent = lastRest ? lastRest.soc + '%' : '—';
+    $('socNote').textContent = 'Engine running or charger on, so voltage can\'t show charge level right now.' +
+      (lastRest ? ' Showing the last resting reading (' + ago(lastRest.t) + ').' : '');
+    $('conf').textContent = '—'; $('conf').style.color = 'var(--muted)';
+    $('socBar').style.width = (lastRest ? lastRest.soc : 0) + '%';
+  } else {
+    const soc = socFromVolt(r.volt, d.type, r.tempC);
+    $('soc').textContent = soc + '%';
+    $('socBar').style.width = soc + '%';
+    $('socBar').style.background = soc >= 75 ? 'var(--good)' : soc >= 50 ? 'var(--warn)' : 'var(--bad)';
+    let conf, note;
+    if (r.volt > SURFACE_V || sinceCharge < 30 * 60000) {
+      conf = ['Low', 'var(--bad)'];
+      note = 'Recently charged or driven — surface charge makes this read high. Check again after 2+ hours parked.';
+    } else if (sinceCharge < 2 * 3600000) {
+      conf = ['Medium', 'var(--warn)'];
+      note = 'Parked under 2 hours. Close, but most accurate after 2–4 hours of rest.';
+    } else {
+      conf = ['High', 'var(--good)'];
+      note = 'Rested battery — this is the real charge level.';
+    }
+    if (!m.lastCharging) { conf = ['Medium', 'var(--warn)']; note = 'Not sure how long it has rested. Accurate if parked 2+ hours.'; }
+    $('conf').textContent = conf[0]; $('conf').style.color = conf[1];
+    $('socNote').textContent = note;
+    pill($('statePill'), soc >= 75 ? 'Healthy' : soc >= 50 ? 'Getting low' : 'Low — charge it', soc >= 75 ? 'p-good' : soc >= 50 ? 'p-warn' : 'p-bad');
+  }
+
+  if (r.starterPct != null) {
+    $('sSoc').textContent = r.starterPct + '%';
+    $('sVolt').textContent = r.starterVolt.toFixed(2) + ' V';
+  } else { $('sSoc').textContent = '—'; $('sVolt').textContent = '—'; }
+  $('temp').textContent = fmtF(r.tempC);
+  if (r.tempC >= 60) { pill($('heatPill'), 'Very hot', 'p-bad'); $('heatNote').textContent = 'Heat over 140°F shortens battery life. Park in shade when you can.'; }
+  else if (r.tempC >= 49) { pill($('heatPill'), 'Hot', 'p-warn'); $('heatNote').textContent = 'Over 120°F under the hood — hard on batteries over time.'; }
+  else { pill($('heatPill'), 'Normal temp', 'p-good'); $('heatNote').textContent = ''; }
+
+  $('log').innerHTML = m.log.length ? m.log.slice().reverse().map(e =>
+    `<div><span>${new Date(e.t).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span>` +
+    `<span>${e.v.toFixed(2)} V · ${e.soc}%</span></div>`).join('')
+    : '<p class="small">No resting readings yet.</p>';
+}
+
+/* ---------- Bluetooth ---------- */
+let conn = null; // {id, device, server, wr, timer}
+let lastMsg = '';
+
+function onReading(id, r) {
+  const d = devices.find(x => x.id === id); if (!d) return;
+  const m = meta(id);
+  r.t = Date.now();
+  m.last = r;
+  if (r.volt >= CHARGING_V) m.lastCharging = r.t;
+  else if (r.volt <= SURFACE_V && r.t - (m.lastRestLog || 0) > 10 * 60000) {
+    m.log.push({ t: r.t, v: r.volt, soc: socFromVolt(r.volt, d.type, r.tempC) });
+    if (m.log.length > 500) m.log.splice(0, m.log.length - 500);
+    m.lastRestLog = r.t;
+  }
+  saveMeta(id, m);
+  if (id === current) render();
+}
+
+async function connect(device) {
+  lastMsg = 'Connecting…'; $('statusText').textContent = lastMsg;
+  const server = await device.gatt.connect();
+  const svc = await server.getPrimaryService(SVC);
+  const wr = await svc.getCharacteristic(WR);
+  const nt = await svc.getCharacteristic(NT);
+  await nt.startNotifications();
+  nt.addEventListener('characteristicvaluechanged', e => {
+    const raw = new Uint8Array(e.target.value.buffer);
+    if (raw.length % 16) return;
+    const r = parseRealtime(decodePacket(raw));
+    if (r) onReading(device.id, r);
+  });
+  device.addEventListener('gattserverdisconnected', () => {
+    if (conn && conn.device === device) { clearInterval(conn.timer); conn = null; lastMsg = 'Starter dropped the connection — tap Connect to retry.'; render(); }
+  });
+  const ask = () => wr.writeValueWithResponse(REQ_REALTIME).catch(() => {});
+  conn = { id: device.id, device, server, wr, timer: setInterval(ask, 5000) };
+  lastMsg = '';
+  ask();
+  render();
+}
+function disconnect() {
+  if (!conn) return;
+  clearInterval(conn.timer);
+  try { conn.device.gatt.disconnect(); } catch {}
+  conn = null; render();
+}
+
+async function findKnown(id) {
+  if (!navigator.bluetooth.getDevices) return null;
+  const list = await navigator.bluetooth.getDevices();
+  return list.find(d => d.id === id) || null;
+}
+
+$('addBtn').onclick = async () => {
+  try {
+    const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SVC] });
+    if (!devices.find(d => d.id === device.id)) {
+      const nm = device.name === 'Engine Booster' ? 'BS300' : (device.name || 'Starter');
+      devices.push({ id: device.id, name: nm, type: 'flooded' });
+      store.set('bw_devices', devices);
+    }
+    current = device.id; store.set('bw_current', current);
+    disconnect();
+    render();
+    await connect(device);
+  } catch (e) { if (e.name !== 'NotFoundError') alertMsg(e); else { lastMsg=''; render(); } }
+};
+
+$('connBtn').onclick = async () => {
+  if (conn && conn.id === current) return disconnect();
+  disconnect();
+  try {
+    let device = await findKnown(current);
+    if (!device) device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SVC] });
+    if (device.id !== current && !devices.find(d => d.id === device.id)) {
+      devices.push({ id: device.id, name: device.name || 'Starter', type: 'flooded' });
+      store.set('bw_devices', devices);
+      current = device.id; store.set('bw_current', current);
+    }
+    await connect(device);
+  } catch (e) { if (e.name !== 'NotFoundError') alertMsg(e); else { lastMsg=''; render(); } }
+};
+
+function alertMsg(e) {
+  lastMsg = 'Could not connect: ' + (e.message || e) + ' — close the Ancel app / turn phone Bluetooth off, and move closer.';
+  render();
+}
+
+$('setBtn').onclick = () => {
+  const d = devices.find(x => x.id === current); if (!d) return;
+  $('nameIn').value = d.name; $('typeIn').value = d.type;
+  $('setCard').classList.toggle('hide'); $('logCard').classList.add('hide');
+};
+$('logBtn').onclick = () => { $('logCard').classList.toggle('hide'); $('setCard').classList.add('hide'); };
+$('saveBtn').onclick = () => {
+  const d = devices.find(x => x.id === current); if (!d) return;
+  d.name = $('nameIn').value.trim() || d.name; d.type = $('typeIn').value;
+  store.set('bw_devices', devices); $('setCard').classList.add('hide'); render();
+};
+$('delBtn').onclick = () => {
+  if (conn && conn.id === current) disconnect();
+  devices = devices.filter(d => d.id !== current); store.set('bw_devices', devices);
+  current = devices[0] ? devices[0].id : null; store.set('bw_current', current);
+  $('setCard').classList.add('hide'); render();
+};
+
+if (!navigator.bluetooth) { $('unsupported').classList.remove('hide'); $('addBtn').disabled = true; }
+render();
+</script>
+</body>
+</html>
