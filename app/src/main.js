@@ -44,10 +44,15 @@ const toDV = u8 => new DataView(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u
 function pill(el, text, cls) { el.textContent = text; el.className = 'pill ' + cls; }
 let toastT; function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.classList.remove('hide'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hide'), ms); }
 
+// Nissan's smart alternator can rest for minutes while driving (battery drops to ~11.9 V),
+// so the engine counts as running until there has been no charging voltage for 5 minutes.
+const RUN_LATCH = 5 * 60000;
+const isRunning = m => !!(m && m.lastCharging && m.last && m.last.t - m.lastCharging < RUN_LATCH && Date.now() - m.last.t < 60000);
+
 /* ---------- battery state ---------- */
 function batteryState(d, m) {
   const r = m.last; if (!r) return null;
-  if (r.volt >= RUN_V) return { charging: true };
+  if (r.volt >= RUN_V || isRunning(m)) return { charging: true };
   const soc = socFromVolt(r.volt, d.type), since = Date.now() - (m.lastCharging || 0);
   let conf, note;
   if (!m.lastCharging) { conf = 'Medium'; note = 'Not sure how long it has rested — accurate after 2+ hours parked.'; }
@@ -167,13 +172,14 @@ function renderBattery(d, m, live) {
 }
 
 function renderDrive(d, m, live) {
-  const r = m && m.last, running = live && r && r.volt >= RUN_V && Date.now() - r.t < 30000;
+  const r = m && m.last, running = live && r && isRunning(m);
   if (!d || !r) { $('driveVolt').textContent = '—'; pill($('modePill'), live ? 'Waiting for reading' : 'Not connected', 'p-mute'); }
   else {
     $('driveVolt').innerHTML = r.volt.toFixed(2) + '<span style="font-size:30px"> V</span>';
     if (!running) { pill($('modePill'), 'Engine off', ''); $('modeNote').textContent = 'Start the engine to see the charging system live.'; }
     else if (r.volt >= BOOST_V) { pill($('modePill'), 'Boost charging', 'p-good'); $('modeNote').textContent = 'Alternator is pushing full charge into the battery.'; }
     else if (r.volt >= CHARGING_V) { pill($('modePill'), 'Charging', 'p-info'); $('modeNote').textContent = 'Battery is charging at a moderate rate.'; }
+    else if (r.volt < 12.6) { pill($('modePill'), 'Running on battery', 'p-warn'); $('modeNote').textContent = 'Smart charging paused the alternator, so the battery is powering the truck for a bit. Normal — it switches back to charging on its own, usually within a few minutes.'; }
     else { pill($('modePill'), 'Fuel-saving mode', 'p-warn'); $('modeNote').textContent = 'Smart charging turned the alternator down to save fuel — the battery is barely charging. Normal while cruising.'; }
   }
   const cutoff = Date.now() - 15 * 60000;
@@ -420,15 +426,15 @@ window.addEventListener('resize', () => { if (!$('fsView').classList.contains('h
 const trips = {};
 function trackTrip(id, r, m) {
   let tr = trips[id];
-  if (r.volt >= RUN_V) {
+  if (r.volt >= RUN_V || (tr && r.t - m.lastCharging < RUN_LATCH)) {
     if (!tr) tr = trips[id] = { start: r.t, lastT: r.t, saving: 0, charging: 0, boost: 0, min: r.volt, max: r.volt, offSince: 0 };
     const dt = Math.min(15000, r.t - tr.lastT);
-    if (r.volt >= BOOST_V) tr.boost += dt; else if (r.volt >= CHARGING_V) tr.charging += dt; else tr.saving += dt;
+    if (r.volt >= BOOST_V) tr.boost += dt; else if (r.volt >= CHARGING_V) tr.charging += dt; else if (r.volt >= RUN_V) tr.saving += dt; else tr.pend = (tr.pend || 0) + dt;
+    if (r.volt >= RUN_V && tr.pend) { tr.saving += tr.pend; tr.pend = 0; }
     tr.min = Math.min(tr.min, r.volt); tr.max = Math.max(tr.max, r.volt); tr.lastT = r.t; tr.offSince = 0;
   } else if (tr) {
-    if (!tr.offSince) tr.offSince = r.t;
-    if (r.t - tr.offSince > 60000) {
-      tr.end = tr.offSince; tr.dur = tr.end - tr.start;
+    {                                  // no charging voltage for 5 min: parked, trip over
+      tr.end = m.lastCharging || tr.lastT; tr.dur = tr.end - tr.start;
       if (tr.dur > 3 * 60000) m.lastTrip = { start: tr.start, end: tr.end, dur: tr.dur, saving: tr.saving, charging: tr.charging, boost: tr.boost, min: tr.min, max: tr.max };
       delete trips[id];
     }
@@ -445,7 +451,7 @@ function tripHtml(t, title) {
     <div class="small" style="margin-top:6px">Voltage ${t.min.toFixed(2)}–${t.max.toFixed(2)} V</div>`;
 }
 let wakeManual = store.get('bw_wake_manual', false), awake = false, parkedAt = 0;
-function engineRunning() { for (const [id] of conns) { const m = meta(id); if (m.last && m.last.volt >= RUN_V && Date.now() - m.last.t < 30000) return true; } return false; }
+function engineRunning() { for (const [id] of conns) { const m = meta(id); if (isRunning(m)) return true; } return false; }
 async function updateWake() {
   const running = engineRunning();
   if (running) parkedAt = 0; else if (!parkedAt) parkedAt = Date.now();
