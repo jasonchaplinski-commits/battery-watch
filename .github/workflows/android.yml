@@ -53,15 +53,31 @@ jobs:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
-          if [ -z "$KEYSTORE_B64" ]; then echo "::error::KEYSTORE_B64 secret is missing"; exit 1; fi
-          echo "$KEYSTORE_B64" | base64 -d > ks.jks
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/zipalign" -p -f 4 app/android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::No signing secrets - publishing the unsigned build for signing elsewhere"
+            cp aligned.apk BatteryWatch-unsigned-$APP_VERSION.apk
+            echo "UNSIGNED=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > ks.jks
           "$BT/apksigner" sign --ks ks.jks --ks-key-alias batterywatch --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --out BatteryWatch.apk aligned.apk
           "$BT/apksigner" verify BatteryWatch.apk
           rm ks.jks
 
+      - name: Publish unsigned build (no secrets yet)
+        if: env.UNSIGNED == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: unsigned-builds
+          name: Unsigned builds (not for install)
+          prerelease: true
+          make_latest: false
+          files: BatteryWatch-unsigned-*.apk
+
       - name: Publish release
+        if: env.UNSIGNED != '1'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.APP_VERSION }}
