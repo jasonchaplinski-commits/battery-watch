@@ -372,10 +372,24 @@ function onReading(id, r) {
 
 async function connect(device) {
   lastMsg = 'Connecting…'; $('statusText').textContent = lastMsg;
-  const server = await device.gatt.connect();
-  const svc = await server.getPrimaryService(SVC);
-  const wr = await svc.getCharacteristic(WR);
-  const nt = await svc.getCharacteristic(NT);
+  let server, svc, wr, nt, lastErr;
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    try {
+      lastMsg = 'Connecting… (try ' + attempt + ' of 5)'; $('statusText').textContent = lastMsg;
+      server = await device.gatt.connect();
+      await new Promise(r => setTimeout(r, 600));          // let the link settle (helps on Windows / weak signal)
+      if (!device.gatt.connected) server = await device.gatt.connect();
+      svc = await server.getPrimaryService(SVC);
+      wr = await svc.getCharacteristic(WR);
+      nt = await svc.getCharacteristic(NT);
+      break;
+    } catch (e) {
+      lastErr = e; svc = null;
+      try { device.gatt.disconnect(); } catch {}
+      await new Promise(r => setTimeout(r, 1000 * attempt));
+    }
+  }
+  if (!svc) throw lastErr;
   await nt.startNotifications();
   nt.addEventListener('characteristicvaluechanged', e => {
     const raw = new Uint8Array(e.target.value.buffer);
