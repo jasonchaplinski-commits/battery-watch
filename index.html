@@ -348,6 +348,10 @@ function socFromVolt(v, type) {
   return 0;
 }
 const CHARGING_V = 13.3, BOOST_V = 14.0, SURFACE_V = 12.95, RUN_V = 13.0;
+// Nissan's smart alternator can rest for minutes at a time while driving (battery drops to ~11.9 V),
+// so treat the engine as running until there has been no charging voltage for this long.
+const RUN_LATCH = 5 * 60000;
+const isRunning = m => !!(m && m.lastCharging && m.last && m.last.t - m.lastCharging < RUN_LATCH && Date.now() - m.last.t < 60000);
 const MIN2 = 120000, HOUR = 3600000, DAY = 86400000;
 
 /* ---------- Storage ---------- */
@@ -509,7 +513,7 @@ function renderTabs() {
 function batteryState(d, m) {
   const r = m.last; if (!r) return null;
   const sinceCharge = Date.now() - (m.lastCharging || 0);
-  if (r.volt >= RUN_V) return { charging: true };
+  if (r.volt >= RUN_V || isRunning(m)) return { charging: true };
   const soc = socFromVolt(r.volt, d.type);
   let conf, note;
   if (!m.lastCharging) { conf = 'Medium'; note = 'Not sure how long it has rested. Accurate if parked 2+ hours.'; }
@@ -567,7 +571,7 @@ function renderNow(d, m, r, live) {
   $('ancel').textContent = r.ancelPct + '%';
   const st = batteryState(d, m);
   const lv = liveBuf[d.id] || [];
-  const running = live && r.volt >= RUN_V;
+  const running = live && isRunning(m);
   $('driveCard').classList.toggle('hide', !running);
   if (running) {
     $('driveVolt').innerHTML = r.volt.toFixed(2) + '<span style="font-size:28px"> V</span>';
@@ -575,6 +579,7 @@ function renderNow(d, m, r, live) {
     $('tripNow').innerHTML = tr ? tripHtml(tr, 'This trip') : '';
     if (r.volt >= BOOST_V) { pill($('modePill'), 'Boost charging', 'p-good'); $('modeNote').textContent = 'Alternator is pushing full charge into the battery.'; }
     else if (r.volt >= CHARGING_V) { pill($('modePill'), 'Charging', 'p-info'); $('modeNote').textContent = 'Battery is being charged at a moderate rate.'; }
+    else if (r.volt < 12.6) { pill($('modePill'), 'Running on battery', 'p-warn'); $('modeNote').textContent = "Nissan's smart charging has paused the alternator, so the battery is powering the truck for a bit. Normal — it switches back to charging on its own, usually within a few minutes."; }
     else { pill($('modePill'), 'Fuel-saving mode', 'p-warn'); $('modeNote').textContent = "Nissan's smart charging has lowered the alternator to save fuel — the battery is barely charging right now. Normal while cruising."; }
     const cutoff = Date.now() - 15 * 60000;
     lineChart($('liveChart'), lv.filter(p => p.t >= cutoff), { yMin: 11.5, yMax: 15, guides: [{ v: CHARGING_V, c: '#2ad4c6' }, { v: BOOST_V, c: '#3ddc84' }],
@@ -686,15 +691,15 @@ function onReading(id, r) {
 const trips = {};                      // id -> trip in progress
 function trackTrip(id, r, m) {
   let tr = trips[id];
-  if (r.volt >= RUN_V) {
+  if (r.volt >= RUN_V || (tr && r.t - m.lastCharging < RUN_LATCH)) {
     if (!tr) tr = trips[id] = { start: r.t, lastT: r.t, saving: 0, charging: 0, boost: 0, min: r.volt, max: r.volt, offSince: 0 };
     const dt = Math.min(15000, r.t - tr.lastT);
-    if (r.volt >= BOOST_V) tr.boost += dt; else if (r.volt >= CHARGING_V) tr.charging += dt; else tr.saving += dt;
+    if (r.volt >= BOOST_V) tr.boost += dt; else if (r.volt >= CHARGING_V) tr.charging += dt; else if (r.volt >= RUN_V) tr.saving += dt; else tr.pend = (tr.pend || 0) + dt;
+    if (r.volt >= RUN_V && tr.pend) { tr.saving += tr.pend; tr.pend = 0; }   // dips only count once charging resumes (not the parked tail)
     tr.min = Math.min(tr.min, r.volt); tr.max = Math.max(tr.max, r.volt); tr.lastT = r.t; tr.offSince = 0;
-  } else if (tr) {
-    if (!tr.offSince) tr.offSince = r.t;
-    if (r.t - tr.offSince > 60000) {        // parked for a minute: trip is over
-      tr.end = tr.offSince; tr.dur = tr.end - tr.start;
+  } else if (tr) {                         // no charging voltage for 5 min: parked, trip is over
+    {
+      tr.end = m.lastCharging || tr.lastT; tr.dur = tr.end - tr.start;
       if (tr.dur > 3 * 60000) m.lastTrip = { start: tr.start, end: tr.end, dur: tr.dur, saving: tr.saving, charging: tr.charging, boost: tr.boost, min: tr.min, max: tr.max };
       delete trips[id];
     }
@@ -716,7 +721,7 @@ function tripHtml(t, title) {
 let wakeManual = store.get('bw_wake_manual', false);   // the button
 let wakeLock = null, parkedAt = 0;
 function engineRunning() {
-  for (const [id] of conns) { const m = meta(id); if (m.last && m.last.volt >= RUN_V && Date.now() - m.last.t < 30000) return true; }
+  for (const [id] of conns) { const m = meta(id); if (isRunning(m)) return true; }
   return false;
 }
 async function updateWake() {
@@ -830,15 +835,18 @@ if (!store.get('bw_v3', false)) {
   store.set('bw_v3', true);
 }
 
+function withTimeout(p, ms) {
+  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('starter did not answer')), ms))]);
+}
 async function connect(device, { silent = false, preferId = null } = {}) {
   const tmp = preferId || device.id;
   let server, svc, wr, nt, lastErr;
   for (let attempt = 1; attempt <= (silent ? 2 : 5); attempt++) {
     try {
       msgs[tmp] = 'Connecting… (try ' + attempt + ')'; if (tmp === current) $('statusText').textContent = msgs[tmp];
-      server = await device.gatt.connect();
+      server = await withTimeout(device.gatt.connect(), 10000);
       await new Promise(r => setTimeout(r, 600));
-      if (!device.gatt.connected) server = await device.gatt.connect();
+      if (!device.gatt.connected) server = await withTimeout(device.gatt.connect(), 10000);
       svc = await server.getPrimaryService(SVC);
       wr = await svc.getCharacteristic(WR); nt = await svc.getCharacteristic(NT);
       break;
@@ -875,7 +883,10 @@ async function knownDevices() {
   if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return [];
   try { return await navigator.bluetooth.getDevices(); } catch { return []; }
 }
-const pick = () => navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SVC, 'device_information'] });
+// only list Ancel starters in the picker (they all advertise as "Engine Booster"), not TVs and other gadgets
+const pick = () => navigator.bluetooth.requestDevice({
+  filters: [{ name: 'Engine Booster' }, { namePrefix: 'BS' }, { services: [SVC] }],
+  optionalServices: [SVC, 'device_information'] });
 
 $('addBtn').onclick = async () => {
   try {
@@ -887,13 +898,20 @@ $('addBtn').onclick = async () => {
 $('connBtn').onclick = async () => {
   const id = current;
   if (conns.has(id)) return disconnect(id);
+  if (connecting) return;
+  connecting = true;
   try {
     const d = dev(id);
-    let device = d && d.bleId ? (await knownDevices()).find(x => x.id === d.bleId) : null;
-    if (!device) device = await pick();
-    await connect(device, { preferId: id });
-  } catch (e) { if (e.name !== 'NotFoundError') showErr(id, e); else render(); }
+    const known = d && d.bleId ? (await knownDevices()).find(x => x.id === d.bleId) : null;
+    if (known) {
+      try { await connect(known, { preferId: id, silent: true }); return; }
+      catch { try { known.gatt.disconnect(); } catch {} }      // remembered starter didn't answer: let them pick it
+    }
+    await connect(await pick(), { preferId: id });
+  } catch (e) { if (e.name !== 'NotFoundError') showErr(id, e); else { delete msgs[id]; render(); } }
+  finally { connecting = false; }
 };
+let connecting = false;
 function showErr(id, e) {
   msgs[id] = 'Could not connect: ' + (e.message || e) + ' — close the Ancel app and move closer.';
   render(); setTimeout(() => { delete msgs[id]; render(); }, 8000);
@@ -926,24 +944,21 @@ window.addEventListener('resize', () => render());
 
 /* ---------- Start-up: auto-connect known vehicles in range ---------- */
 async function autoConnect() {
+  if (connecting || document.visibilityState !== 'visible') return;
   const known = await knownDevices();
   for (const device of known) {
     const d = devices.find(x => x.bleId === device.id || x.id === device.id); if (!d || d.auto === false || conns.has(d.id)) continue;
-    try {
-      if (device.watchAdvertisements) {
-        // only connect when the starter is actually nearby
-        const seen = new Promise(res => { const h = () => { device.removeEventListener('advertisementreceived', h); res(true); }; device.addEventListener('advertisementreceived', h); setTimeout(() => res(false), 12000); });
-        await device.watchAdvertisements().catch(() => {});
-        const ok = await seen; try { device.unwatchAdvertisements && device.unwatchAdvertisements(); } catch {}
-        if (!ok) continue;
-      }
-      await connect(device, { silent: true, preferId: d.id });
-    } catch { delete msgs[d.id]; render(); }
+    connecting = true;
+    try { await connect(device, { silent: true, preferId: d.id }); }
+    catch { try { device.gatt.disconnect(); } catch {} delete msgs[d.id]; render(); }
+    finally { connecting = false; }
   }
 }
+setInterval(autoConnect, 20000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoConnect(); });
 
 /* ---------- Installable app + automatic updates ---------- */
-const APP_VERSION = '2026.11.28b';
+const APP_VERSION = '2026.11.28e';
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').then(reg => reg.update()).catch(() => {});
 }
