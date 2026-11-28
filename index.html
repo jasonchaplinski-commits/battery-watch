@@ -196,6 +196,12 @@
           <select id="autoIn"><option value="1">Yes</option><option value="0">No</option></select></div>
         <div class="btnrow"><button class="btn" id="saveBtn">Save</button></div>
         <div class="btnrow"><button class="btn2" id="delBtn" style="color:var(--bad)">Remove this vehicle</button></div>
+        <div class="card hide" id="delConfirm" style="margin:10px 0 0;border-color:var(--bad)">
+          <b id="delQ">Remove this vehicle?</b>
+          <p class="small">Its saved readings on this phone are deleted. You can add it back any time with + Add.</p>
+          <div class="btnrow"><button class="btn2" id="delNo">Cancel</button>
+            <button class="btn" id="delYes" style="background:var(--bad);color:#fff">Remove</button></div>
+        </div>
       </div>
     </section>
 
@@ -814,18 +820,19 @@ $('saveBtn').onclick = () => {
   store.set('bw_devices', devices); view = 'now'; render();
 };
 $('delBtn').onclick = () => {
-  const id = current; if (!confirmRemove()) return;
+  const d = dev(current); if (!d) return;
+  $('delQ').textContent = 'Remove ' + d.name + '?';
+  $('delConfirm').classList.remove('hide'); $('delBtn').classList.add('hide');
+};
+$('delNo').onclick = () => { $('delConfirm').classList.add('hide'); $('delBtn').classList.remove('hide'); };
+$('delYes').onclick = () => {
+  const id = current;
   disconnect(id);
   devices = devices.filter(d => d.id !== id); store.set('bw_devices', devices);
   ['bw_meta_', 'bw_hist_'].forEach(k => { try { localStorage.removeItem(k + id); } catch {} });
-  current = null; store.set('bw_current', null); render();
+  $('delConfirm').classList.add('hide'); $('delBtn').classList.remove('hide');
+  current = null; store.set('bw_current', null); view = 'now'; render();
 };
-let removeArmed = 0;
-function confirmRemove() {     // tap twice within 4 s (avoids browser pop-up dialogs)
-  if (Date.now() - removeArmed < 4000) return true;
-  removeArmed = Date.now(); $('delBtn').textContent = 'Tap again to remove'; setTimeout(() => $('delBtn').textContent = 'Remove this vehicle', 4000);
-  return false;
-}
 window.addEventListener('resize', () => render());
 
 /* ---------- Start-up: auto-connect known vehicles in range ---------- */
