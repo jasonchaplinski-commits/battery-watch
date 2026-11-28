@@ -14,48 +14,58 @@
   *{box-sizing:border-box}
   html,body{margin:0;background:var(--bg);color:var(--text);
     font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
-  header{padding:18px 18px 6px;display:flex;align-items:center;justify-content:space-between}
-  header h1{font-size:20px;margin:0;letter-spacing:.2px}
+  header{padding:18px 18px 6px;display:flex;align-items:center;justify-content:space-between;max-width:640px;margin:0 auto}
+  header h1{font-size:20px;margin:0}
   header .sub{font-size:12px;color:var(--muted)}
-  main{padding:8px 14px 90px;max-width:640px;margin:0 auto}
+  main{padding:8px 14px 40px;max-width:640px;margin:0 auto}
   .tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 14px 10px;max-width:640px;margin:0 auto}
   .tab{flex:0 0 auto;padding:9px 14px;border-radius:999px;background:var(--card);border:1px solid var(--line);
     color:var(--muted);font-size:14px;cursor:pointer;white-space:nowrap}
   .tab.on{background:var(--accent);color:#062420;border-color:var(--accent);font-weight:600}
   .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:12px}
   .row{display:flex;gap:10px}
-  .row>*{flex:1}
+  .row>*{flex:1;min-width:0}
   .label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
+  .head{display:flex;justify-content:space-between;align-items:center;gap:8px}
   .big{font-size:56px;font-weight:700;line-height:1;margin:6px 0 4px;font-variant-numeric:tabular-nums}
-  .mid{font-size:28px;white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums}
+  .mid{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .three .mid{font-size:22px}
   .small{font-size:13px;color:var(--muted);line-height:1.45}
-  .pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600}
+  .pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
   .p-good{background:#123d27;color:var(--good)} .p-warn{background:#3d2e0c;color:var(--warn)}
   .p-bad{background:#3d1416;color:var(--bad)} .p-info{background:#0f3533;color:var(--accent)}
   .p-mute{background:#1f2932;color:var(--muted)}
   .bar{height:10px;border-radius:6px;background:var(--card2);overflow:hidden;margin-top:10px}
   .bar>i{display:block;height:100%;border-radius:6px;background:var(--good);transition:width .5s}
-  .three .mid{font-size:22px}
   .tile{background:var(--card2);border-radius:12px;padding:12px}
   button{font:inherit;border:0;border-radius:12px;padding:13px 16px;font-weight:600;cursor:pointer}
+  button:disabled{opacity:.5}
   .btn{background:var(--accent);color:#062420;width:100%}
   .btn2{background:var(--card2);color:var(--text);border:1px solid var(--line)}
   .btnrow{display:flex;gap:8px;margin-top:10px}
   .btnrow button{flex:1}
+  .seg{display:flex;background:var(--card2);border-radius:10px;padding:3px;gap:3px}
+  .seg button{flex:1;padding:7px 4px;font-size:13px;background:transparent;color:var(--muted);border-radius:8px}
+  .seg button.on{background:var(--line);color:var(--text)}
   select,input{font:inherit;background:var(--card2);color:var(--text);border:1px solid var(--line);
     border-radius:10px;padding:10px;width:100%}
   .field{margin:10px 0}
-  .muted{color:var(--muted)}
-  .log{font-size:13px;font-variant-numeric:tabular-nums}
-  .log div{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)}
+  .list{font-size:13px;font-variant-numeric:tabular-nums}
+  .list div{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+  .list div:last-child{border-bottom:0}
   .hide{display:none!important}
   .status{font-size:13px;color:var(--muted);text-align:center;margin:6px 0 12px}
   .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--muted);margin-right:6px}
   .dot.on{background:var(--good);box-shadow:0 0 8px var(--good)}
   .cmp{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted);
     border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
-  footer{position:fixed;bottom:0;left:0;right:0;text-align:center;font-size:11px;color:var(--muted);
-    padding:10px;background:linear-gradient(transparent,var(--bg) 40%)}
+  canvas{width:100%;display:block}
+  .grade{font-size:44px;font-weight:800;line-height:1}
+  .gcard{cursor:pointer}
+  .gcard .mid{font-size:24px}
+  .reason{display:flex;gap:8px;font-size:13px;padding:5px 0;color:var(--text)}
+  .reason b{min-width:18px}
+  footer{text-align:center;font-size:11px;color:var(--muted);padding:14px}
 </style>
 </head>
 <body>
@@ -72,73 +82,126 @@
     <p class="small">Open this page in <b>Chrome</b> on Android or Windows. iPhone browsers don't support web Bluetooth.</p>
   </div>
 
-  <div id="empty" class="card hide">
-    <b>No devices yet</b>
-    <p class="small">Turn off Bluetooth in the Ancel app first (or close it), get close to the vehicle, then tap
-      <b>+ Add</b> and pick the starter (the BS300 shows up as <b>"Engine Booster"</b>).</p>
+  <!-- GARAGE -->
+  <div id="garage" class="hide">
+    <div id="garageList"></div>
+    <div id="empty" class="card hide">
+      <b>No vehicles yet</b>
+      <p class="small">Close the Ancel app (or turn its Bluetooth off), get close to the vehicle, tap <b>+ Add</b>
+        and pick the starter. The BS300 shows up as <b>"Engine Booster"</b>.</p>
+    </div>
+    <p class="small" style="text-align:center">Tap a vehicle for details. Vehicles in range connect automatically when the app opens.</p>
   </div>
 
+  <!-- DEVICE -->
   <div id="dev" class="hide">
-    <div class="status" id="status"><span class="dot" id="dot"></span><span id="statusText">Not connected</span></div>
+    <div class="status"><span class="dot" id="dot"></span><span id="statusText">Not connected</span></div>
 
-    <!-- Car battery -->
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <span class="label">Car battery</span><span class="pill p-mute" id="statePill">—</span>
+    <div class="seg" id="viewSeg" style="margin-bottom:12px">
+      <button data-v="now" class="on">Now</button>
+      <button data-v="trends">Trends</button>
+      <button data-v="starts">Starts</button>
+      <button data-v="settings">Settings</button>
+    </div>
+
+    <!-- NOW -->
+    <section id="v-now">
+      <!-- Live charging view (only while running/charging) -->
+      <div class="card hide" id="driveCard">
+        <div class="head"><span class="label">Charging system — live</span><span class="pill p-info" id="modePill">—</span></div>
+        <div class="mid" style="color:var(--volt);margin-top:8px" id="driveVolt">—</div>
+        <div class="small" id="modeNote"></div>
+        <canvas id="liveChart" height="120" style="margin-top:10px"></canvas>
+        <div class="small" style="margin-top:6px">Last 15 minutes. Dashed lines: 13.3 V (charging) and 14.0 V (boost).</div>
       </div>
-      <div class="big" id="soc">—</div>
-      <div class="small" id="socNote">Connect to read the battery.</div>
-      <div class="bar"><i id="socBar" style="width:0"></i></div>
-      <div class="row" style="margin-top:12px">
-        <div class="tile"><div class="label">Voltage</div><div class="mid" style="color:var(--volt)" id="volt">—</div></div>
-        <div class="tile"><div class="label">Confidence</div><div class="mid" id="conf" style="font-size:22px">—</div></div>
+
+      <div class="card">
+        <div class="head"><span class="label">Car battery</span><span class="pill p-mute" id="statePill">—</span></div>
+        <div class="big" id="soc">—</div>
+        <div class="small" id="socNote">Connect to read the battery.</div>
+        <div class="bar"><i id="socBar" style="width:0"></i></div>
+        <div class="row" style="margin-top:12px">
+          <div class="tile"><div class="label">Voltage</div><div class="mid" style="color:var(--volt)" id="volt">—</div></div>
+          <div class="tile"><div class="label">Confidence</div><div class="mid" id="conf" style="font-size:22px">—</div></div>
+        </div>
+        <div class="cmp"><span>Ancel's estimate</span><span id="ancel">—</span></div>
       </div>
-      <div class="cmp"><span>Ancel's estimate</span><span id="ancel">—</span></div>
-    </div>
 
-    <!-- Starter -->
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <span class="label">Super starter</span><span class="pill p-mute" id="heatPill">—</span>
+      <div class="card">
+        <div class="head"><span class="label">Super starter</span><span class="pill p-mute" id="heatPill">—</span></div>
+        <div class="row three" style="margin-top:10px">
+          <div class="tile"><div class="label">Charge</div><div class="mid" style="color:var(--accent)" id="sSoc">—</div></div>
+          <div class="tile"><div class="label">Voltage</div><div class="mid" style="color:var(--volt)" id="sVolt">—</div></div>
+          <div class="tile"><div class="label">Under hood</div><div class="mid" style="color:var(--temp)" id="temp">—</div></div>
+        </div>
+        <div class="small" style="margin-top:10px" id="heatNote"></div>
       </div>
-      <div class="row three" style="margin-top:10px">
-        <div class="tile"><div class="label">Charge</div><div class="mid" style="color:var(--accent)" id="sSoc">—</div></div>
-        <div class="tile"><div class="label">Voltage</div><div class="mid" style="color:var(--volt)" id="sVolt">—</div></div>
-        <div class="tile"><div class="label">Under hood</div><div class="mid" style="color:var(--temp)" id="temp">—</div></div>
+    </section>
+
+    <!-- TRENDS -->
+    <section id="v-trends" class="hide">
+      <div class="card">
+        <div class="head"><span class="label">Battery health</span><span class="small" id="ageText"></span></div>
+        <div style="display:flex;align-items:center;gap:16px;margin-top:10px">
+          <div class="grade" id="grade">—</div>
+          <div class="small" id="gradeSum">Sync history to grade the battery.</div>
+        </div>
+        <div id="reasons" style="margin-top:10px"></div>
       </div>
-      <div class="small" style="margin-top:10px" id="heatNote"></div>
-    </div>
 
-    <div class="btnrow">
-      <button class="btn" id="connBtn">Connect</button>
-    </div>
-    <div class="btnrow">
-      <button class="btn2" id="setBtn">Settings</button>
-      <button class="btn2" id="logBtn">Resting log</button>
-    </div>
+      <div class="card">
+        <div class="head"><span class="label">Voltage history</span>
+          <div class="seg" id="rangeSeg" style="width:170px"><button data-r="1">1d</button><button data-r="3" class="on">3d</button><button data-r="14">14d</button></div></div>
+        <canvas id="histChart" height="190" style="margin-top:12px"></canvas>
+        <div class="small" id="histNote" style="margin-top:6px">From the starter's own memory (one reading every 2 minutes, about 2 weeks).</div>
+        <div class="btnrow"><button class="btn2" id="syncBtn">Sync history from starter</button></div>
+      </div>
 
-    <!-- Settings -->
-    <div class="card hide" id="setCard" style="margin-top:12px">
-      <div class="field"><div class="label">Name</div><input id="nameIn"></div>
-      <div class="field"><div class="label">Battery type (check the battery label)</div>
-        <select id="typeIn">
-          <option value="flooded">Regular flooded lead-acid</option>
-          <option value="efb">EFB</option>
-          <option value="agm">AGM</option>
-        </select></div>
-      <div class="btnrow"><button class="btn" id="saveBtn">Save</button>
-        <button class="btn2" id="delBtn" style="color:var(--bad)">Remove</button></div>
-    </div>
+      <div class="card">
+        <div class="label">Resting voltage each morning</div>
+        <p class="small">Engine off overnight, measured around 5 AM. A healthy battery holds steady; a dropping line means it's wearing out or something is draining it.</p>
+        <canvas id="dailyChart" height="140"></canvas>
+      </div>
 
-    <!-- Log -->
-    <div class="card hide" id="logCard" style="margin-top:12px">
-      <div class="label">Resting readings (engine off, not charging)</div>
-      <p class="small">Saved on this phone, about one every 10 minutes while the app is open. A battery that rests lower and lower over weeks is wearing out.</p>
-      <div class="log" id="log"></div>
-    </div>
+      <div class="card">
+        <div class="label">Heat</div>
+        <div class="list" id="heatList" style="margin-top:6px"></div>
+      </div>
+    </section>
+
+    <!-- STARTS -->
+    <section id="v-starts" class="hide">
+      <div class="card">
+        <div class="label">Engine starts</div>
+        <p class="small">Found in the starter's history: the lowest voltage logged during each start. Above 10.5 V is a strong start with the super starter helping; lower and lower over time means the battery is weakening.</p>
+        <canvas id="startChart" height="140"></canvas>
+        <div class="list" id="startList" style="margin-top:8px"></div>
+      </div>
+      <p class="small" style="text-align:center">Start current (amps) and assist count aren't decoded yet — those stay in the Ancel app for now.</p>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="v-settings" class="hide">
+      <div class="card">
+        <div class="field"><div class="label">Name</div><input id="nameIn"></div>
+        <div class="field"><div class="label">Battery type (check the battery label)</div>
+          <select id="typeIn">
+            <option value="flooded">Regular flooded lead-acid</option>
+            <option value="efb">EFB</option>
+            <option value="agm">AGM</option>
+          </select></div>
+        <div class="field"><div class="label">Battery installed (month)</div><input id="installIn" type="month"></div>
+        <div class="field"><div class="label">Connect automatically when the app opens</div>
+          <select id="autoIn"><option value="1">Yes</option><option value="0">No</option></select></div>
+        <div class="btnrow"><button class="btn" id="saveBtn">Save</button></div>
+        <div class="btnrow"><button class="btn2" id="delBtn" style="color:var(--bad)">Remove this vehicle</button></div>
+      </div>
+    </section>
+
+    <div class="btnrow"><button class="btn" id="connBtn">Connect</button></div>
   </div>
+  <footer>Read-only: this app only asks the starter for readings. Created by Jason Chaplinski.</footer>
 </main>
-<footer>Read-only: this app only asks the starter for readings. Created by Jason Chaplinski.</footer>
 
 <script>
 /* ---------- AES-128 (single block, no padding) ---------- */
@@ -215,10 +278,12 @@ const KEY = new Uint8Array([108,101,97,103,101,110,100,255,254,48,49,48,48,48,48
 const SVC = '0000fff0-0000-1000-8000-00805f9b34fb';
 const WR  = '0000fff3-0000-1000-8000-00805f9b34fb';
 const NT  = '0000fff4-0000-1000-8000-00805f9b34fb';
-const REQ_REALTIME = AES.encrypt(KEY, Uint8Array.from([0xd1,0x55,0x07,0,0,0,0,0,0,0,0,0,0,0,0,0]));
+const req = b3 => { const a = new Uint8Array(16); a[0]=0xd1; a[1]=0x55; a.set(b3, 2); return AES.encrypt(KEY, a); };
+const REQ_REALTIME = req([0x07]);
+const REQ_HISTORY  = req([0x05,0,0,0,1]);     // d15505 with byte 6 = 01: full stored history
 
 function decodePacket(bytes) {
-  const out = new Uint8Array(bytes.length);
+  const out = new Uint8Array(bytes.length - bytes.length % 16);
   for (let i = 0; i + 16 <= bytes.length; i += 16) out.set(AES.decrypt(KEY, bytes.slice(i, i + 16)), i);
   return out;
 }
@@ -226,26 +291,27 @@ function parseRealtime(p) {
   if (p[0] !== 0xd1 || p[1] !== 0x55 || p[2] !== 0x07 || p[3] === 0xff) return null;
   const u16 = i => (p[i] << 8) | p[i + 1];
   const r = { ancelPct: p[6], volt: u16(7) / 100, state: p[5] };
-  if (p.length >= 32) {            // BS200/BS300 super starter layout
-    r.tempC = u16(9);
-    r.starterPct = u16(11);
-    r.starterVolt = u16(13) / 100;
-  } else {                          // plain BM300 Pro layout
-    r.tempC = (p[3] === 1 ? -1 : 1) * p[4];
-  }
+  if (p.length >= 32) { r.tempC = u16(9); r.starterPct = u16(11); r.starterVolt = u16(13) / 100; }
+  else r.tempC = (p[3] === 1 ? -1 : 1) * p[4];
   return r;
+}
+// history record: 4 bytes = 12-bit voltage (x0.01 V), 8-bit Ancel %, 8 bits unused/flags; newest first, 2 minutes apart
+function parseHistory(bytes) {
+  const out = [];
+  for (let i = 0; i + 4 <= bytes.length; i += 4) {
+    if (!bytes[i] && !bytes[i+1] && !bytes[i+2] && !bytes[i+3]) continue;
+    out.push({ v: ((bytes[i] << 4) | (bytes[i+1] >> 4)) / 100, pct: ((bytes[i+1] & 15) << 4) | (bytes[i+2] >> 4) });
+  }
+  return out;
 }
 
 /* ---------- Battery math ---------- */
-// Resting (open-circuit) voltage -> state of charge, 12V lead-acid at ~25C
 const CURVES = {
   flooded: [[12.73,100],[12.62,90],[12.50,80],[12.37,70],[12.24,60],[12.10,50],[11.96,40],[11.81,30],[11.66,20],[11.51,10],[11.31,0]],
   efb:     [[12.78,100],[12.66,90],[12.54,80],[12.41,70],[12.28,60],[12.14,50],[12.00,40],[11.85,30],[11.70,20],[11.55,10],[11.35,0]],
   agm:     [[12.85,100],[12.75,90],[12.62,80],[12.50,70],[12.37,60],[12.24,50],[12.10,40],[11.96,30],[11.81,20],[11.66,10],[11.51,0]],
 };
-function socFromVolt(v, type, tempC) {
-  // lead-acid resting voltage drops slightly when cold; correct to 25C (~0.0028 V/C for a 12V battery)
-  if (typeof tempC === 'number') v += (25 - tempC) * 0.0028 * 0.25;
+function socFromVolt(v, type) {
   const c = CURVES[type] || CURVES.flooded;
   if (v >= c[0][0]) return 100;
   if (v <= c[c.length - 1][0]) return 0;
@@ -255,19 +321,24 @@ function socFromVolt(v, type, tempC) {
   }
   return 0;
 }
-const CHARGING_V = 13.3, SURFACE_V = 12.95;
+const CHARGING_V = 13.3, BOOST_V = 14.0, SURFACE_V = 12.95, RUN_V = 13.0;
+const MIN2 = 120000, HOUR = 3600000, DAY = 86400000;
 
 /* ---------- Storage ---------- */
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
 };
-let devices = store.get('bw_devices', []);   // [{id, name, type}]
-let current = store.get('bw_current', null);
-const meta = id => store.get('bw_meta_' + id, { lastCharging: 0, lastRestLog: 0, log: [], last: null });
+let devices = store.get('bw_devices', []);           // [{id,name,type,installed,auto}]
+let current = store.get('bw_current', null);         // device id or null (= garage)
+let view = 'now', range = 3;
+const meta = id => Object.assign({ lastCharging: 0, last: null, maxTemp: null, hotSamples: 0 }, store.get('bw_meta_' + id, {}));
 const saveMeta = (id, m) => store.set('bw_meta_' + id, m);
+// history: {t0: newest timestamp, v: [voltages newest-first, 2 min apart]} stored compactly
+const loadHist = id => store.get('bw_hist_' + id, null);
+const saveHist = (id, h) => store.set('bw_hist_' + id, h);
 
-/* ---------- UI ---------- */
+/* ---------- Helpers ---------- */
 const $ = id => document.getElementById(id);
 const fmtF = c => Math.round(c * 9 / 5 + 32) + '°F';
 const ago = t => {
@@ -276,204 +347,479 @@ const ago = t => {
   const h = Math.round(m / 60); if (h < 48) return h + ' h ago';
   return Math.round(h / 24) + ' days ago';
 };
+const fmtDT = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const fmtD = t => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
 function pill(el, text, cls) { el.textContent = text; el.className = 'pill ' + cls; }
+const dev = id => devices.find(x => x.id === id);
 
+/* ---------- History analysis ---------- */
+function histSeries(id) {           // oldest-first [{t,v}]
+  const h = loadHist(id); if (!h) return [];
+  const n = h.v.length, out = new Array(n);
+  for (let i = 0; i < n; i++) out[n - 1 - i] = { t: h.t0 - i * MIN2, v: h.v[i] };
+  return out;
+}
+function findStarts(s) {
+  // a start = a dip well below the resting level followed by alternator voltage within ~6 min
+  const out = [];
+  for (let i = 1; i < s.length - 1; i++) {
+    const prev = s[i - 1].v, cur = s[i].v;
+    if (cur < 12.2 && prev < RUN_V && prev - cur > 0.25) {
+      let running = false;   // engine caught: voltage jumps above any resting level within ~8 min
+      for (let j = i + 1; j < Math.min(s.length, i + 5); j++) if (s[j].v >= 12.85) { running = true; break; }
+      if (running) { out.push({ t: s[i].t, v: cur, rest: prev }); i += 5; }
+    }
+  }
+  return out;
+}
+function morningRest(s) {
+  // per day: reading closest to 5 AM, only if no charging in the previous 3 hours
+  const byDay = new Map();
+  for (let i = 0; i < s.length; i++) {
+    const d = new Date(s[i].t), hr = d.getHours() + d.getMinutes() / 60;
+    if (hr < 4.5 || hr > 5.5) continue;
+    let ok = true;
+    for (let j = Math.max(0, i - 90); j < i; j++) if (s[j].v >= RUN_V) { ok = false; break; }
+    if (!ok) continue;
+    const key = d.toDateString(), diff = Math.abs(hr - 5);
+    if (!byDay.has(key) || diff < byDay.get(key).diff) byDay.set(key, { t: s[i].t, v: s[i].v, diff });
+  }
+  return [...byDay.values()].sort((a, b) => a.t - b.t);
+}
+function overnightDrain(s) {
+  // latest night: 11 PM -> 5 AM with the engine off the whole time and no load spikes; volts lost per hour
+  for (let i = s.length - 1; i >= 0; i--) {
+    const d = new Date(s[i].t);
+    if (d.getHours() !== 5 || d.getMinutes() > 2) continue;
+    const startT = s[i].t - 6 * HOUR;
+    const j = s.findIndex(p => p.t >= startT); if (j < 0 || j >= i) continue;
+    let clean = s[j].t - startT < 10 * 60000;
+    for (let k = Math.max(0, j - 90); k <= i && clean; k++) if (s[k].v >= RUN_V || (k > j && s[k - 1].v - s[k].v > 0.1)) clean = false;
+    if (clean) return { rate: (s[j].v - s[i].v) / 6, hours: 6, from: s[j].t };
+  }
+  return null;
+}
+function grade(d, s, m) {
+  const reasons = []; let score = 100;
+  const rests = morningRest(s), starts = findStarts(s), drain = overnightDrain(s);
+  if (rests.length) {
+    const recent = rests.slice(-3), avg = recent.reduce((a, r) => a + r.v, 0) / recent.length, soc = socFromVolt(avg, d.type);
+    if (soc >= 80) reasons.push(['✅', `Rests at ${avg.toFixed(2)} V (~${soc}%) overnight`]);
+    else if (soc >= 60) { score -= 15; reasons.push(['⚠️', `Rests at ${avg.toFixed(2)} V (~${soc}%) — not getting fully charged`]); }
+    else { score -= 35; reasons.push(['❌', `Rests at ${avg.toFixed(2)} V (~${soc}%) — low; charge it and re-check`]); }
+    if (rests.length >= 5) {
+      const first = rests.slice(0, 2).reduce((a, r) => a + r.v, 0) / 2, last = recent.reduce((a, r) => a + r.v, 0) / recent.length;
+      if (first - last > 0.15) { score -= 15; reasons.push(['⚠️', `Morning voltage down ${(first - last).toFixed(2)} V over ${rests.length} days`]); }
+    }
+  }
+  if (drain) {
+    const mv = drain.rate * 1000;
+    if (mv < 0) { /* voltage rose while parked (e.g. charger) — skip */ }
+    else if (mv < 12) reasons.push(['✅', `Parked drain ${mv.toFixed(0)} mV/hour — normal`]);
+    else if (mv < 25) { score -= 10; reasons.push(['⚠️', `Parked drain ${mv.toFixed(0)} mV/hour — a little high`]); }
+    else { score -= 25; reasons.push(['❌', `Parked drain ${mv.toFixed(0)} mV/hour — something may be draining it`]); }
+  }
+  if (starts.length) {
+    const recent = starts.slice(-5), low = Math.min(...recent.map(x => x.v));
+    if (low >= 10.5) reasons.push(['✅', `Recent starts hold ${low.toFixed(2)} V or better`]);
+    else if (low >= 9.6) { score -= 15; reasons.push(['⚠️', `A recent start dipped to ${low.toFixed(2)} V`]); }
+    else { score -= 30; reasons.push(['❌', `A recent start dipped to ${low.toFixed(2)} V — weak`]); }
+  }
+  if (d.installed) {
+    const yrs = (Date.now() - new Date(d.installed + '-01').getTime()) / (365.25 * DAY);
+    if (yrs >= 3) { score -= 10; reasons.push(['⚠️', `${yrs.toFixed(1)} years old — Arizona heat usually ends batteries at 2–4 years`]); }
+  }
+  if (m.maxTemp != null && m.maxTemp >= 60) { score -= 5; reasons.push(['⚠️', `Under-hood heat reached ${fmtF(m.maxTemp)}`]); }
+  if (!reasons.length) return null;
+  const g = score >= 90 ? 'A' : score >= 80 ? 'B' : score >= 65 ? 'C' : score >= 50 ? 'D' : 'F';
+  const col = { A: 'var(--good)', B: 'var(--good)', C: 'var(--warn)', D: 'var(--bad)', F: 'var(--bad)' }[g];
+  const sum = { A: 'Healthy battery.', B: 'Good — keep an eye on it.', C: 'Fair — worth a load test soon.', D: 'Weak — test or replace.', F: 'Failing — replace soon.' }[g];
+  return { g, col, sum, reasons };
+}
+
+/* ---------- Charts (canvas) ---------- */
+function setupCanvas(c) {
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = +c.getAttribute('height');
+  c.width = w * dpr; c.height = h * dpr; c.style.height = h + 'px';
+  const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
+  x.font = '11px system-ui'; return { x, w, h };
+}
+function lineChart(c, pts, { yMin, yMax, guides = [], color = '#ffd23f', marks = [], xfmt } = {}) {
+  const { x, w, h } = setupCanvas(c);
+  const L = 36, R = 6, T = 8, B = 18;
+  if (pts.length < 2) { x.fillStyle = '#8a9aa6'; x.fillText('No data yet', L, h / 2); return; }
+  const t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
+  const vs = pts.map(p => p.v);
+  yMin = yMin ?? Math.floor(Math.min(...vs) * 2) / 2; yMax = yMax ?? Math.ceil(Math.max(...vs) * 2) / 2;
+  if (yMax - yMin < 0.5) yMax = yMin + 0.5;
+  const X = t => L + (t - t0) / (t1 - t0 || 1) * (w - L - R), Y = v => T + (yMax - v) / (yMax - yMin) * (h - T - B);
+  x.strokeStyle = '#25313b'; x.fillStyle = '#8a9aa6'; x.lineWidth = 1;
+  const step = (yMax - yMin) > 3 ? 1 : 0.5;
+  for (let v = Math.ceil(yMin / step) * step; v <= yMax + 1e-9; v += step) {
+    x.beginPath(); x.moveTo(L, Y(v)); x.lineTo(w - R, Y(v)); x.stroke(); x.fillText(v.toFixed(1), 2, Y(v) + 4);
+  }
+  guides.forEach(g => { x.setLineDash([4, 4]); x.strokeStyle = g.c; x.beginPath(); x.moveTo(L, Y(g.v)); x.lineTo(w - R, Y(g.v)); x.stroke(); x.setLineDash([]); });
+  x.strokeStyle = color; x.lineWidth = 1.6; x.beginPath();
+  pts.forEach((p, i) => { const px = X(p.t), py = Y(Math.max(yMin, Math.min(yMax, p.v))); i ? x.lineTo(px, py) : x.moveTo(px, py); });
+  x.stroke();
+  marks.forEach(m => { x.fillStyle = m.c || '#ff5a5f'; x.beginPath(); x.arc(X(m.t), Y(Math.max(yMin, m.v)), 3.5, 0, 7); x.fill(); });
+  if (xfmt) { x.fillStyle = '#8a9aa6'; x.fillText(xfmt(t0), L, h - 4); const s = xfmt(t1); x.fillText(s, w - R - x.measureText(s).width, h - 4); }
+}
+
+/* ---------- Rendering ---------- */
 function renderTabs() {
-  $('tabs').innerHTML = '';
-  devices.forEach(d => {
+  const t = $('tabs'); t.innerHTML = '';
+  const mk = (label, id) => {
     const b = document.createElement('div');
-    b.className = 'tab' + (d.id === current ? ' on' : '');
-    b.textContent = d.name;
-    b.onclick = () => { if (conn && conn.id !== d.id) disconnect(); current = d.id; store.set('bw_current', current); render(); };
-    $('tabs').appendChild(b);
-  });
+    b.className = 'tab' + (current === id ? ' on' : ''); b.textContent = label;
+    b.onclick = () => { current = id; store.set('bw_current', current); view = 'now'; render(); };
+    t.appendChild(b);
+  };
+  mk('🏠 Garage', null);
+  devices.forEach(d => mk(d.name + (conns.has(d.id) ? ' •' : ''), d.id));
+}
+
+function batteryState(d, m) {
+  const r = m.last; if (!r) return null;
+  const sinceCharge = Date.now() - (m.lastCharging || 0);
+  if (r.volt >= RUN_V) return { charging: true };
+  const soc = socFromVolt(r.volt, d.type);
+  let conf, note;
+  if (!m.lastCharging) { conf = 'Medium'; note = 'Not sure how long it has rested. Accurate if parked 2+ hours.'; }
+  else if (r.volt > SURFACE_V || sinceCharge < 30 * 60000) { conf = 'Low'; note = 'Recently driven or charged — surface charge makes this read high. Check again after 2+ hours parked.'; }
+  else if (sinceCharge < 2 * HOUR) { conf = 'Medium'; note = 'Parked under 2 hours. Close, but most accurate after 2–4 hours of rest.'; }
+  else { conf = 'High'; note = 'Rested battery — this is the real charge level.'; }
+  return { soc, conf, note };
 }
 
 function render() {
   renderTabs();
-  const d = devices.find(x => x.id === current);
-  $('empty').classList.toggle('hide', !!d || !navigator.bluetooth);
+  const d = dev(current);
+  $('garage').classList.toggle('hide', !!d);
   $('dev').classList.toggle('hide', !d);
-  if (!d) return;
-  const m = meta(d.id), r = m.last;
-  const live = conn && conn.id === d.id;
+  if (!d) return renderGarage();
+  document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === view));
+  ['now', 'trends', 'starts', 'settings'].forEach(v => $('v-' + v).classList.toggle('hide', v !== view));
+  const live = conns.has(d.id), m = meta(d.id), r = m.last;
   $('dot').className = 'dot' + (live ? ' on' : '');
-  $('statusText').textContent = live ? 'Connected — live' : (lastMsg || (r ? 'Last reading ' + ago(r.t) : 'Not connected'));
+  $('statusText').textContent = msgs[d.id] || (live ? 'Connected — live' : (r ? 'Last reading ' + ago(r.t) : 'Not connected'));
   $('connBtn').textContent = live ? 'Disconnect' : 'Connect';
-  if (!r) { ['soc','volt','conf','ancel','sSoc','sVolt','temp'].forEach(k => $(k).textContent = '—'); return; }
+  if (view === 'now') renderNow(d, m, r, live);
+  if (view === 'trends') renderTrends(d, m);
+  if (view === 'starts') renderStarts(d);
+  if (view === 'settings') renderSettings(d);
+}
 
+function renderGarage() {
+  $('empty').classList.toggle('hide', devices.length > 0 || !navigator.bluetooth);
+  $('garageList').innerHTML = devices.map(d => {
+    const m = meta(d.id), r = m.last, st = r && batteryState(d, m), live = conns.has(d.id);
+    let big = '—', sub = 'No readings yet', p = ['—', 'p-mute'];
+    if (r) {
+      sub = (live ? 'Live' : 'Last reading ' + ago(r.t)) + ' · ' + r.volt.toFixed(2) + ' V';
+      if (st.charging) { big = 'Charging'; p = ['Running / charging', 'p-info']; }
+      else { big = st.soc + '%'; p = st.soc >= 75 ? ['Healthy', 'p-good'] : st.soc >= 50 ? ['Getting low', 'p-warn'] : ['Low', 'p-bad']; }
+    }
+    const s = histSeries(d.id), gr = s.length ? grade(d, s, m) : null;
+    return `<div class="card gcard" data-id="${d.id}">
+      <div class="head"><b>${live ? '<span class="dot on"></span>' : ''}${escapeHtml(d.name)}</b><span class="pill ${p[1]}">${p[0]}</span></div>
+      <div class="row" style="margin-top:10px;align-items:flex-end">
+        <div><div class="mid">${big}</div><div class="small">${sub}</div></div>
+        <div style="text-align:right;flex:0 0 auto">${gr ? `<div class="label">Health</div><div class="mid" style="color:${gr.col}">${gr.g}</div>` : ''}</div>
+      </div>
+      ${r && r.starterPct != null ? `<div class="small" style="margin-top:8px">Starter ${r.starterPct}% · ${fmtF(r.tempC)} under hood</div>` : ''}
+    </div>`;
+  }).join('');
+  document.querySelectorAll('.gcard').forEach(el => el.onclick = () => { current = el.dataset.id; store.set('bw_current', current); view = 'now'; render(); });
+}
+const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function renderNow(d, m, r, live) {
+  if (!r) { ['soc', 'volt', 'conf', 'ancel', 'sSoc', 'sVolt', 'temp'].forEach(k => $(k).textContent = '—'); $('driveCard').classList.add('hide'); return; }
   $('volt').textContent = r.volt.toFixed(2) + ' V';
   $('ancel').textContent = r.ancelPct + '%';
-  const sinceCharge = Date.now() - (m.lastCharging || 0);
-
-  if (r.volt >= CHARGING_V) {
-    pill($('statePill'), 'Charging', 'p-info');
-    const lastRest = m.log[m.log.length - 1];
-    $('soc').textContent = lastRest ? lastRest.soc + '%' : '—';
-    $('socNote').textContent = 'Engine running or charger on, so voltage can\'t show charge level right now.' +
-      (lastRest ? ' Showing the last resting reading (' + ago(lastRest.t) + ').' : '');
-    $('conf').textContent = '—'; $('conf').style.color = 'var(--muted)';
-    $('socBar').style.width = (lastRest ? lastRest.soc : 0) + '%';
-  } else {
-    const soc = socFromVolt(r.volt, d.type, r.tempC);
-    $('soc').textContent = soc + '%';
-    $('socBar').style.width = soc + '%';
-    $('socBar').style.background = soc >= 75 ? 'var(--good)' : soc >= 50 ? 'var(--warn)' : 'var(--bad)';
-    let conf, note;
-    if (r.volt > SURFACE_V || sinceCharge < 30 * 60000) {
-      conf = ['Low', 'var(--bad)'];
-      note = 'Recently charged or driven — surface charge makes this read high. Check again after 2+ hours parked.';
-    } else if (sinceCharge < 2 * 3600000) {
-      conf = ['Medium', 'var(--warn)'];
-      note = 'Parked under 2 hours. Close, but most accurate after 2–4 hours of rest.';
-    } else {
-      conf = ['High', 'var(--good)'];
-      note = 'Rested battery — this is the real charge level.';
-    }
-    if (!m.lastCharging) { conf = ['Medium', 'var(--warn)']; note = 'Not sure how long it has rested. Accurate if parked 2+ hours.'; }
-    $('conf').textContent = conf[0]; $('conf').style.color = conf[1];
-    $('socNote').textContent = note;
-    pill($('statePill'), soc >= 75 ? 'Healthy' : soc >= 50 ? 'Getting low' : 'Low — charge it', soc >= 75 ? 'p-good' : soc >= 50 ? 'p-warn' : 'p-bad');
+  const st = batteryState(d, m);
+  const lv = liveBuf[d.id] || [];
+  const running = live && r.volt >= RUN_V;
+  $('driveCard').classList.toggle('hide', !running);
+  if (running) {
+    $('driveVolt').textContent = r.volt.toFixed(2) + ' V';
+    if (r.volt >= BOOST_V) { pill($('modePill'), 'Boost charging', 'p-good'); $('modeNote').textContent = 'Alternator is pushing full charge into the battery.'; }
+    else if (r.volt >= CHARGING_V) { pill($('modePill'), 'Charging', 'p-info'); $('modeNote').textContent = 'Battery is being charged at a moderate rate.'; }
+    else { pill($('modePill'), 'Fuel-saving mode', 'p-warn'); $('modeNote').textContent = "Nissan's smart charging has lowered the alternator to save fuel — the battery is barely charging right now. Normal while cruising."; }
+    const cutoff = Date.now() - 15 * 60000;
+    lineChart($('liveChart'), lv.filter(p => p.t >= cutoff), { yMin: 11.5, yMax: 15, guides: [{ v: CHARGING_V, c: '#2ad4c6' }, { v: BOOST_V, c: '#3ddc84' }],
+      xfmt: t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) });
   }
-
-  if (r.starterPct != null) {
-    $('sSoc').textContent = r.starterPct + '%';
-    $('sVolt').textContent = r.starterVolt.toFixed(2) + ' V';
-  } else { $('sSoc').textContent = '—'; $('sVolt').textContent = '—'; }
+  if (st.charging) {
+    pill($('statePill'), 'Charging', 'p-info');
+    const s = histSeries(d.id), rests = morningRest(s), lastRest = rests[rests.length - 1];
+    $('soc').textContent = lastRest ? socFromVolt(lastRest.v, d.type) + '%' : '—';
+    $('socNote').textContent = "Engine running or charger on, so voltage can't show charge level right now." + (lastRest ? ` Showing this morning's resting level (${fmtD(lastRest.t)}).` : '');
+    $('conf').textContent = '—'; $('conf').style.color = 'var(--muted)';
+    $('socBar').style.width = (lastRest ? socFromVolt(lastRest.v, d.type) : 0) + '%';
+  } else {
+    $('soc').textContent = st.soc + '%';
+    $('socBar').style.width = st.soc + '%';
+    $('socBar').style.background = st.soc >= 75 ? 'var(--good)' : st.soc >= 50 ? 'var(--warn)' : 'var(--bad)';
+    $('conf').textContent = st.conf; $('conf').style.color = { High: 'var(--good)', Medium: 'var(--warn)', Low: 'var(--bad)' }[st.conf];
+    $('socNote').textContent = st.note;
+    pill($('statePill'), st.soc >= 75 ? 'Healthy' : st.soc >= 50 ? 'Getting low' : 'Low — charge it', st.soc >= 75 ? 'p-good' : st.soc >= 50 ? 'p-warn' : 'p-bad');
+  }
+  if (r.starterPct != null) { $('sSoc').textContent = r.starterPct + '%'; $('sVolt').textContent = r.starterVolt.toFixed(2) + ' V'; }
+  else { $('sSoc').textContent = '—'; $('sVolt').textContent = '—'; }
   $('temp').textContent = fmtF(r.tempC);
-  if (r.tempC >= 60) { pill($('heatPill'), 'Very hot', 'p-bad'); $('heatNote').textContent = 'Heat over 140°F shortens battery life. Park in shade when you can.'; }
+  if (r.tempC >= 60) { pill($('heatPill'), 'Very hot', 'p-bad'); $('heatNote').textContent = 'Over 140°F shortens battery life. Park in shade when you can.'; }
   else if (r.tempC >= 49) { pill($('heatPill'), 'Hot', 'p-warn'); $('heatNote').textContent = 'Over 120°F under the hood — hard on batteries over time.'; }
   else { pill($('heatPill'), 'Normal temp', 'p-good'); $('heatNote').textContent = ''; }
+}
 
-  $('log').innerHTML = m.log.length ? m.log.slice().reverse().map(e =>
-    `<div><span>${new Date(e.t).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span>` +
-    `<span>${e.v.toFixed(2)} V · ${e.soc}%</span></div>`).join('')
-    : '<p class="small">No resting readings yet.</p>';
+function renderTrends(d, m) {
+  const s = histSeries(d.id), h = loadHist(d.id);
+  const gr = s.length ? grade(d, s, m) : null;
+  if (gr) {
+    $('grade').textContent = gr.g; $('grade').style.color = gr.col; $('gradeSum').textContent = gr.sum;
+    $('reasons').innerHTML = gr.reasons.map(r => `<div class="reason"><b>${r[0]}</b><span>${escapeHtml(r[1])}</span></div>`).join('');
+  } else { $('grade').textContent = '—'; $('grade').style.color = ''; $('gradeSum').textContent = 'Sync history to grade the battery.'; $('reasons').innerHTML = ''; }
+  if (d.installed) {
+    const mo = Math.round((Date.now() - new Date(d.installed + '-01').getTime()) / (30.44 * DAY));
+    $('ageText').textContent = 'Battery age ' + (mo >= 24 ? (mo / 12).toFixed(1) + ' yr' : mo + ' mo');
+  } else $('ageText').textContent = 'Set install date in Settings';
+  document.querySelectorAll('#rangeSeg button').forEach(b => b.classList.toggle('on', +b.dataset.r === range));
+  const cutoff = (h ? h.t0 : Date.now()) - range * DAY, pts = s.filter(p => p.t >= cutoff);
+  const starts = findStarts(pts);
+  lineChart($('histChart'), pts, { yMin: 11.5, yMax: 15, guides: [{ v: CHARGING_V, c: '#2ad4c6' }],
+    marks: starts.map(x => ({ t: x.t, v: x.v })), xfmt: range <= 1 ? fmtDT : fmtD });
+  $('histNote').textContent = h ? `Synced ${ago(h.synced || h.t0)} · ${Math.round(s.length * 2 / 60 / 24 * 10) / 10} days stored on the starter. Red dots = engine starts.`
+    : 'Tap Sync to load about 2 weeks of readings stored on the starter.';
+  const rests = morningRest(s).slice(-14);
+  const { x, w, h: ch } = setupCanvas($('dailyChart'));
+  if (!rests.length) { x.fillStyle = '#8a9aa6'; x.fillText('No data yet', 36, ch / 2); }
+  else {
+    const L = 36, B = 18, T = 8, lo = 11.9, hi = 12.9, bw = (w - L) / rests.length;
+    const Y = v => T + (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo) * (ch - T - B);
+    x.fillStyle = '#8a9aa6'; [12.0, 12.4, 12.8].forEach(v => { x.fillText(v.toFixed(1), 2, Y(v) + 4); x.strokeStyle = '#25313b'; x.beginPath(); x.moveTo(L, Y(v)); x.lineTo(w, Y(v)); x.stroke(); });
+    rests.forEach((r, i) => {
+      const soc = socFromVolt(r.v, d.type);
+      x.fillStyle = soc >= 75 ? '#3ddc84' : soc >= 50 ? '#ffb020' : '#ff5a5f';
+      x.fillRect(L + i * bw + 3, Y(r.v), bw - 6, ch - B - Y(r.v));
+      if (rests.length <= 8 || i % 2 === 0) { x.fillStyle = '#8a9aa6'; x.fillText(new Date(r.t).getDate(), L + i * bw + bw / 2 - 5, ch - 4); }
+    });
+  }
+  const heat = [];
+  if (m.maxTemp != null) heat.push(['Hottest seen under hood', fmtF(m.maxTemp)]);
+  heat.push(['Time over 120°F (while connected)', Math.round((m.hotSamples || 0) * 5 / 60) + ' min']);
+  if (m.last && m.last.tempC != null) heat.push(['Right now', fmtF(m.last.tempC)]);
+  $('heatList').innerHTML = heat.map(r => `<div><span>${r[0]}</span><span>${r[1]}</span></div>`).join('') +
+    '<p class="small">The starter only reports temperature live, so heat is tracked while the app is connected.</p>';
+}
+
+function renderStarts(d) {
+  const s = histSeries(d.id), st = findStarts(s);
+  lineChart($('startChart'), st, { yMin: 10, yMax: 12.5, guides: [{ v: 10.5, c: '#ffb020' }], color: '#2ad4c6', marks: st.map(x => ({ t: x.t, v: x.v, c: x.v >= 10.5 ? '#3ddc84' : '#ffb020' })), xfmt: fmtD });
+  $('startList').innerHTML = st.length ? st.slice().reverse().map(x =>
+    `<div><span>${fmtDT(x.t)}</span><span>${x.v.toFixed(2)} V <span class="muted">(from ${x.rest.toFixed(2)})</span></span></div>`).join('')
+    : '<p class="small">No starts found yet. Open Trends and tap Sync history.</p>';
+}
+
+function renderSettings(d) {
+  $('nameIn').value = d.name; $('typeIn').value = d.type || 'flooded';
+  $('installIn').value = d.installed || ''; $('autoIn').value = d.auto === false ? '0' : '1';
 }
 
 /* ---------- Bluetooth ---------- */
-let conn = null; // {id, device, server, wr, timer}
-let lastMsg = '';
+const conns = new Map();    // id -> {device, wr, timer, histBuf, histWant}
+const msgs = {};
+const liveBuf = {};
 
 function onReading(id, r) {
-  const d = devices.find(x => x.id === id); if (!d) return;
+  const d = dev(id); if (!d) return;
   const m = meta(id);
-  r.t = Date.now();
-  m.last = r;
-  if (r.volt >= CHARGING_V) m.lastCharging = r.t;
-  else if (r.volt <= SURFACE_V && r.t - (m.lastRestLog || 0) > 10 * 60000) {
-    m.log.push({ t: r.t, v: r.volt, soc: socFromVolt(r.volt, d.type, r.tempC) });
-    if (m.log.length > 500) m.log.splice(0, m.log.length - 500);
-    m.lastRestLog = r.t;
+  r.t = Date.now(); m.last = r;
+  if (r.volt >= RUN_V) m.lastCharging = r.t;
+  if (r.tempC != null) {
+    if (m.maxTemp == null || r.tempC > m.maxTemp) m.maxTemp = r.tempC;
+    if (r.tempC >= 49) m.hotSamples = (m.hotSamples || 0) + 1;
   }
   saveMeta(id, m);
-  if (id === current) render();
+  (liveBuf[id] = liveBuf[id] || []).push({ t: r.t, v: r.volt });
+  if (liveBuf[id].length > 400) liveBuf[id].splice(0, liveBuf[id].length - 400);
+  if (id === current || current === null) render();
 }
 
-async function connect(device) {
-  lastMsg = 'Connecting…'; $('statusText').textContent = lastMsg;
-  let server, svc, wr, nt, lastErr;
-  for (let attempt = 1; attempt <= 5; attempt++) {
+function onPacket(id, raw) {
+  const c = conns.get(id); if (!c) return;
+  const p = decodePacket(raw);
+  if (c.histWant != null) {
+    if (p[0] === 0xd1 && p[1] === 0x55 && p[2] === 0x05) { c.histWant = ((p[4] << 8) | p[5]) * 4; c.histBuf = []; c.histLen = 0; c.histT0 = Date.now(); return; }
+    if (p[0] === 0xd1 && p[1] === 0x55 && p[2] === 0x07) { const r = parseRealtime(p); if (r) onReading(id, r); return; }
+    c.histBuf.push(p); c.histLen += p.length; c.histLast = Date.now();
+    msgs[id] = `Syncing history… ${Math.min(100, Math.round(c.histLen / (c.histWant || 1) * 100))}%`;
+    if (id === current) $('statusText').textContent = msgs[id];
+    if (c.histWant && c.histLen >= c.histWant) finishHistory(id);
+    return;
+  }
+  const r = parseRealtime(p); if (r) onReading(id, r);
+}
+
+function finishHistory(id) {
+  const c = conns.get(id); if (!c || c.histWant == null) return;
+  const all = new Uint8Array(c.histLen); let o = 0; c.histBuf.forEach(b => { all.set(b, o); o += b.length; });
+  const recs = parseHistory(all.slice(0, c.histWant || all.length));
+  c.histWant = null; c.histBuf = null;
+  if (recs.length > 30) {
+    const t0 = Math.floor(c.histT0 / MIN2) * MIN2;
+    const h = { t0, synced: Date.now(), v: recs.map(r => r.v) };
+    if (!saveHist(id, h)) { h.v = h.v.slice(0, 6000); saveHist(id, h); }
+    msgs[id] = `History synced — ${(recs.length * 2 / 60 / 24).toFixed(1)} days`;
+  } else msgs[id] = 'History sync returned no data — try again closer to the vehicle.';
+  setTimeout(() => { delete msgs[id]; render(); }, 4000);
+  startPolling(id); render();
+}
+
+function startPolling(id) {
+  const c = conns.get(id); if (!c) return;
+  clearInterval(c.timer);
+  const ask = () => c.wr.writeValueWithResponse(REQ_REALTIME).catch(() => {});
+  c.timer = setInterval(ask, 5000); ask();
+}
+
+async function syncHistory(id) {
+  const c = conns.get(id);
+  if (!c) { msgs[id] = 'Connect first, then sync.'; render(); return; }
+  clearInterval(c.timer);
+  c.histWant = 0; c.histBuf = []; c.histLen = 0; c.histT0 = Date.now(); c.histLast = Date.now();
+  msgs[id] = 'Syncing history…'; render();
+  try { await c.wr.writeValueWithResponse(REQ_HISTORY); } catch (e) { c.histWant = null; msgs[id] = 'Sync failed: ' + e.message; startPolling(id); render(); return; }
+  const watch = setInterval(() => {
+    const cc = conns.get(id);
+    if (!cc || cc.histWant == null) return clearInterval(watch);
+    if (Date.now() - cc.histLast > 5000) { clearInterval(watch); finishHistory(id); }   // stream went quiet
+  }, 1000);
+}
+
+async function connect(device, { silent = false } = {}) {
+  const id = device.id;
+  let svc, wr, nt, lastErr;
+  for (let attempt = 1; attempt <= (silent ? 2 : 5); attempt++) {
     try {
-      lastMsg = 'Connecting… (try ' + attempt + ' of 5)'; $('statusText').textContent = lastMsg;
-      server = await device.gatt.connect();
-      await new Promise(r => setTimeout(r, 600));          // let the link settle (helps on Windows / weak signal)
+      msgs[id] = 'Connecting… (try ' + attempt + ')'; if (id === current) $('statusText').textContent = msgs[id];
+      let server = await device.gatt.connect();
+      await new Promise(r => setTimeout(r, 600));
       if (!device.gatt.connected) server = await device.gatt.connect();
       svc = await server.getPrimaryService(SVC);
-      wr = await svc.getCharacteristic(WR);
-      nt = await svc.getCharacteristic(NT);
+      wr = await svc.getCharacteristic(WR); nt = await svc.getCharacteristic(NT);
       break;
-    } catch (e) {
-      lastErr = e; svc = null;
-      try { device.gatt.disconnect(); } catch {}
-      await new Promise(r => setTimeout(r, 1000 * attempt));
-    }
+    } catch (e) { lastErr = e; svc = null; try { device.gatt.disconnect(); } catch {} await new Promise(r => setTimeout(r, 1000 * attempt)); }
   }
-  if (!svc) throw lastErr;
+  if (!svc) { delete msgs[id]; throw lastErr; }
   await nt.startNotifications();
   nt.addEventListener('characteristicvaluechanged', e => {
-    const raw = new Uint8Array(e.target.value.buffer);
-    if (raw.length % 16) return;
-    const r = parseRealtime(decodePacket(raw));
-    if (r) onReading(device.id, r);
+    const raw = new Uint8Array(e.target.value.buffer.slice(e.target.value.byteOffset, e.target.value.byteOffset + e.target.value.byteLength));
+    if (raw.length >= 16) onPacket(id, raw);
   });
-  device.addEventListener('gattserverdisconnected', () => {
-    if (conn && conn.device === device) { clearInterval(conn.timer); conn = null; lastMsg = 'Starter dropped the connection — tap Connect to retry.'; render(); }
-  });
-  const ask = () => wr.writeValueWithResponse(REQ_REALTIME).catch(() => {});
-  conn = { id: device.id, device, server, wr, timer: setInterval(ask, 5000) };
-  lastMsg = '';
-  ask();
+  if (!device._bwListen) {
+    device._bwListen = true;
+    device.addEventListener('gattserverdisconnected', () => {
+      const c = conns.get(id); if (c) { clearInterval(c.timer); conns.delete(id); msgs[id] = 'Starter dropped the connection — tap Connect to retry.'; render(); }
+    });
+  }
+  conns.set(id, { device, wr, timer: null, histWant: null });
+  delete msgs[id];
+  startPolling(id);
+  // auto-sync history if it's older than 6 hours
+  const h = loadHist(id);
+  if (!h || Date.now() - (h.synced || 0) > 6 * HOUR) setTimeout(() => syncHistory(id), 6000);
   render();
 }
-function disconnect() {
-  if (!conn) return;
-  clearInterval(conn.timer);
-  try { conn.device.gatt.disconnect(); } catch {}
-  conn = null; render();
+function disconnect(id) {
+  const c = conns.get(id); if (!c) return;
+  clearInterval(c.timer); conns.delete(id);
+  try { c.device.gatt.disconnect(); } catch {}
+  render();
 }
+async function knownDevices() {
+  if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return [];
+  try { return await navigator.bluetooth.getDevices(); } catch { return []; }
+}
+const pick = () => navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SVC] });
 
-async function findKnown(id) {
-  if (!navigator.bluetooth.getDevices) return null;
-  const list = await navigator.bluetooth.getDevices();
-  return list.find(d => d.id === id) || null;
+function addDevice(device) {
+  if (!dev(device.id)) {
+    const nm = device.name === 'Engine Booster' ? 'BS300' : (device.name || 'Starter');
+    devices.push({ id: device.id, name: nm, type: 'flooded', auto: true });
+    store.set('bw_devices', devices);
+  }
 }
 
 $('addBtn').onclick = async () => {
   try {
-    const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SVC] });
-    if (!devices.find(d => d.id === device.id)) {
-      const nm = device.name === 'Engine Booster' ? 'BS300' : (device.name || 'Starter');
-      devices.push({ id: device.id, name: nm, type: 'flooded' });
-      store.set('bw_devices', devices);
-    }
-    current = device.id; store.set('bw_current', current);
-    disconnect();
-    render();
-    await connect(device);
-  } catch (e) { if (e.name !== 'NotFoundError') alertMsg(e); else { lastMsg=''; render(); } }
+    const device = await pick();
+    addDevice(device); current = device.id; store.set('bw_current', current); view = 'now'; render();
+    if (!conns.has(device.id)) await connect(device);
+  } catch (e) { if (e.name !== 'NotFoundError') showErr(current, e); }
 };
-
 $('connBtn').onclick = async () => {
-  if (conn && conn.id === current) return disconnect();
-  disconnect();
+  const id = current;
+  if (conns.has(id)) return disconnect(id);
   try {
-    let device = await findKnown(current);
-    if (!device) device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SVC] });
-    if (device.id !== current && !devices.find(d => d.id === device.id)) {
-      devices.push({ id: device.id, name: device.name || 'Starter', type: 'flooded' });
-      store.set('bw_devices', devices);
-      current = device.id; store.set('bw_current', current);
-    }
+    let device = (await knownDevices()).find(x => x.id === id);
+    if (!device) device = await pick();
+    if (device.id !== id) { addDevice(device); current = device.id; store.set('bw_current', current); }
     await connect(device);
-  } catch (e) { if (e.name !== 'NotFoundError') alertMsg(e); else { lastMsg=''; render(); } }
+  } catch (e) { if (e.name !== 'NotFoundError') showErr(id, e); else render(); }
 };
-
-function alertMsg(e) {
-  lastMsg = 'Could not connect: ' + (e.message || e) + ' — close the Ancel app / turn phone Bluetooth off, and move closer.';
-  render();
+function showErr(id, e) {
+  msgs[id] = 'Could not connect: ' + (e.message || e) + ' — close the Ancel app and move closer.';
+  render(); setTimeout(() => { delete msgs[id]; render(); }, 8000);
 }
-
-$('setBtn').onclick = () => {
-  const d = devices.find(x => x.id === current); if (!d) return;
-  $('nameIn').value = d.name; $('typeIn').value = d.type;
-  $('setCard').classList.toggle('hide'); $('logCard').classList.add('hide');
-};
-$('logBtn').onclick = () => { $('logCard').classList.toggle('hide'); $('setCard').classList.add('hide'); };
+$('syncBtn').onclick = () => syncHistory(current);
+document.querySelectorAll('#viewSeg button').forEach(b => b.onclick = () => { view = b.dataset.v; render(); });
+document.querySelectorAll('#rangeSeg button').forEach(b => b.onclick = () => { range = +b.dataset.r; render(); });
 $('saveBtn').onclick = () => {
-  const d = devices.find(x => x.id === current); if (!d) return;
+  const d = dev(current); if (!d) return;
   d.name = $('nameIn').value.trim() || d.name; d.type = $('typeIn').value;
-  store.set('bw_devices', devices); $('setCard').classList.add('hide'); render();
+  d.installed = $('installIn').value || null; d.auto = $('autoIn').value === '1';
+  store.set('bw_devices', devices); view = 'now'; render();
 };
 $('delBtn').onclick = () => {
-  if (conn && conn.id === current) disconnect();
-  devices = devices.filter(d => d.id !== current); store.set('bw_devices', devices);
-  current = devices[0] ? devices[0].id : null; store.set('bw_current', current);
-  $('setCard').classList.add('hide'); render();
+  const id = current; if (!confirmRemove()) return;
+  disconnect(id);
+  devices = devices.filter(d => d.id !== id); store.set('bw_devices', devices);
+  ['bw_meta_', 'bw_hist_'].forEach(k => { try { localStorage.removeItem(k + id); } catch {} });
+  current = null; store.set('bw_current', null); render();
 };
+let removeArmed = 0;
+function confirmRemove() {     // tap twice within 4 s (avoids browser pop-up dialogs)
+  if (Date.now() - removeArmed < 4000) return true;
+  removeArmed = Date.now(); $('delBtn').textContent = 'Tap again to remove'; setTimeout(() => $('delBtn').textContent = 'Remove this vehicle', 4000);
+  return false;
+}
+window.addEventListener('resize', () => render());
+
+/* ---------- Start-up: auto-connect known vehicles in range ---------- */
+async function autoConnect() {
+  const known = await knownDevices();
+  for (const device of known) {
+    const d = dev(device.id); if (!d || d.auto === false || conns.has(device.id)) continue;
+    try {
+      if (device.watchAdvertisements) {
+        // only connect when the starter is actually nearby
+        const seen = new Promise(res => { const h = () => { device.removeEventListener('advertisementreceived', h); res(true); }; device.addEventListener('advertisementreceived', h); setTimeout(() => res(false), 12000); });
+        await device.watchAdvertisements().catch(() => {});
+        const ok = await seen; try { device.unwatchAdvertisements && device.unwatchAdvertisements(); } catch {}
+        if (!ok) continue;
+      }
+      await connect(device, { silent: true });
+    } catch { delete msgs[device.id]; render(); }
+  }
+}
 
 if (!navigator.bluetooth) { $('unsupported').classList.remove('hide'); $('addBtn').disabled = true; }
+if (current && !dev(current)) current = null;
 render();
+if (navigator.bluetooth) autoConnect();
+setInterval(() => { if (!conns.size) render(); }, 60000);   // keep "x min ago" fresh
 </script>
 </body>
 </html>
