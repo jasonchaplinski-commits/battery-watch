@@ -1,0 +1,73 @@
+name: Build Android app
+
+on:
+  push:
+    branches: [main, android-app]
+    paths: ['app/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set version
+        run: echo "APP_VERSION=1.0.${{ github.run_number }}" >> "$GITHUB_ENV"
+
+      - name: Build web app
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+
+      - name: Create Android project
+        working-directory: app
+        run: |
+          npx cap add android
+          npx capacitor-assets generate --android --iconBackgroundColor '#0b1116' --iconBackgroundColorDark '#0b1116' --splashBackgroundColor '#0b1116' --splashBackgroundColorDark '#0b1116'
+          npx cap sync android
+          sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/; s/versionName \"1.0\"/versionName \"$APP_VERSION\"/" android/app/build.gradle
+          grep -n "versionCode\|versionName" android/app/build.gradle
+
+      - name: Build APK
+        working-directory: app/android
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Sign APK
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::KEYSTORE_B64 secret is missing"; exit 1; fi
+          echo "$KEYSTORE_B64" | base64 -d > ks.jks
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/zipalign" -p -f 4 app/android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks ks.jks --ks-key-alias batterywatch --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --out BatteryWatch.apk aligned.apk
+          "$BT/apksigner" verify BatteryWatch.apk
+          rm ks.jks
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: Battery Watch ${{ env.APP_VERSION }}
+          files: BatteryWatch.apk
+          make_latest: true
+          body: |
+            Battery Watch for Android ${{ env.APP_VERSION }}.
+            Download BatteryWatch.apk on your phone and open it to install or update.

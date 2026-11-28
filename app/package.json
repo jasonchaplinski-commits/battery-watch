@@ -1,0 +1,23 @@
+{
+  "name": "battery-watch",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Battery Watch - reads Ancel BS300/BS200 super starters. Created by Jason Chaplinski.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@capacitor-community/bluetooth-le": "8.4.0",
+    "@capacitor-community/keep-awake": "8.0.1",
+    "@capacitor/android": "8.6.3",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/browser": "8.0.5",
+    "@capacitor/core": "8.6.3",
+    "@capacitor/screen-orientation": "8.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "3.0.5",
+    "@capacitor/cli": "8.6.3",
+    "esbuild": "0.28.2"
+  }
+}

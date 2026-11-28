@@ -1,0 +1,6 @@
+{
+  "appId": "com.chaplinski.batterywatch",
+  "appName": "Battery Watch",
+  "webDir": "www",
+  "android": { "backgroundColor": "#0b1116" }
+}

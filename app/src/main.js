@@ -1,0 +1,495 @@
+// Battery Watch — native Android app. Created by Jason Chaplinski.
+// Read-only: the app only ever sends the starters' own "send readings" and "send history" requests.
+import { BleClient } from '@capacitor-community/bluetooth-le';
+import { KeepAwake } from '@capacitor-community/keep-awake';
+import { ScreenOrientation } from '@capacitor/screen-orientation';
+import { Browser } from '@capacitor/browser';
+import { App } from '@capacitor/app';
+import { SVC, WR, NT, REQ_REALTIME, REQ_HISTORY, decodePacket, parseRealtime, parseHistory } from './protocol.js';
+import { socFromVolt, CHARGING_V, BOOST_V, SURFACE_V, RUN_V, MIN2, HOUR, DAY, fmtF,
+         histSeries, findStarts, morningRest, overnightDrain, grade } from './battery.js';
+
+const APP_VERSION = __APP_VERSION__;
+const REPO = 'jasonchaplinski-commits/battery-watch';
+
+/* ---------- storage ---------- */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+// Known starters (serial number = Bluetooth address) get friendly names automatically
+const KNOWN = {
+  'DC:04:5A:24:F7:84': ['24 Frontier', 'BS300'],
+  'C8:17:F5:B7:6D:F8': ['15 RAV4', 'BS200'],
+  'C8:17:F5:22:1B:C4': ['Box', 'BS200'],
+};
+let devices = store.get('bw_devices', []);       // [{id: MAC, name, model, type, installed}]
+let current = store.get('bw_current', devices[0] ? devices[0].id : null);
+let tab = 'battery', metric = 'soc', range = 5, editing = null;
+const meta = id => Object.assign({ lastCharging: 0, last: null, maxTemp: null, lastTrip: null }, store.get('bw_meta_' + id, {}));
+const saveMeta = (id, m) => store.set('bw_meta_' + id, m);
+const loadHist = id => store.get('bw_hist_' + id, null);
+const saveHist = (id, h) => store.set('bw_hist_' + id, h);
+const dev = id => devices.find(d => d.id === id);
+const serial = id => id.replace(/:/g, '');
+
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ago = t => { const m = Math.round((Date.now() - t) / 60000); if (m < 1) return 'just now'; if (m < 60) return m + ' min ago'; const h = Math.round(m / 60); return h < 48 ? h + ' h ago' : Math.round(h / 24) + ' days ago'; };
+const fmtDT = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const fmtD = t => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
+const toDV = u8 => new DataView(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength));
+function pill(el, text, cls) { el.textContent = text; el.className = 'pill ' + cls; }
+let toastT; function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.classList.remove('hide'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hide'), ms); }
+
+/* ---------- battery state ---------- */
+function batteryState(d, m) {
+  const r = m.last; if (!r) return null;
+  if (r.volt >= RUN_V) return { charging: true };
+  const soc = socFromVolt(r.volt, d.type), since = Date.now() - (m.lastCharging || 0);
+  let conf, note;
+  if (!m.lastCharging) { conf = 'Medium'; note = 'Not sure how long it has rested — accurate after 2+ hours parked.'; }
+  else if (r.volt > SURFACE_V || since < 30 * 60000) { conf = 'Low'; note = 'Recently driven or charged, so it reads high. Check again after 2+ hours parked.'; }
+  else if (since < 2 * HOUR) { conf = 'Medium'; note = 'Parked under 2 hours — most accurate after 2–4 hours of rest.'; }
+  else { conf = 'High'; note = 'Rested battery — this is the real charge level.'; }
+  return { soc, conf, note };
+}
+// SoC series for charts: resting voltage → %, held steady while the engine runs
+function socSeries(s, type) {
+  // only trust readings with the engine off for 2 h before and 10 min after (no surface charge), median of 5 to drop brief load dips
+  const run = s.map(p => p.v >= RUN_V), n = s.length, out = []; let last = null;
+  const prefix = new Int32Array(n + 1); for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + (run[i] ? 1 : 0);
+  const anyRun = (a, b) => prefix[Math.min(n, Math.max(0, b))] - prefix[Math.max(0, a)] > 0;
+  for (let i = 0; i < n; i++) {
+    if (!anyRun(i - 60, i + 6)) {
+      const win = s.slice(Math.max(0, i - 2), i + 3).map(p => p.v).sort((a, b) => a - b);
+      if (win[win.length - 1] - win[0] <= 0.15) last = socFromVolt(win[win.length >> 1], type);   // skip unsteady stretches (cranking, loads)
+    }
+    if (last != null) out.push({ t: s[i].t, v: last });
+  }
+  return out;
+}
+/* ---------- charts ---------- */
+function setupCanvas(c, hOverride) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3), w = c.clientWidth || 320;
+  const h = hOverride || +c.dataset.h || 160;
+  c.width = w * dpr; c.height = h * dpr; c.style.height = h + 'px';
+  const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h); x.font = '11px system-ui';
+  return { x, w, h };
+}
+function lineChart(c, pts, o = {}, hOverride) {
+  const { x, w, h } = setupCanvas(c, hOverride), L = 38, R = 8, T = 8, B = 20;
+  if (pts.length < 2) { x.fillStyle = '#8a9aa6'; x.fillText('No data yet — connect to the starter', L, h / 2); return; }
+  const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+  let { yMin, yMax } = o;
+  const X = t => L + (t - t0) / ((t1 - t0) || 1) * (w - L - R), Y = v => T + (yMax - v) / (yMax - yMin) * (h - T - B);
+  x.strokeStyle = '#25313b'; x.fillStyle = '#8a9aa6'; x.lineWidth = 1;
+  (o.ticks || []).forEach(v => { x.beginPath(); x.moveTo(L, Y(v)); x.lineTo(w - R, Y(v)); x.stroke(); x.fillText(o.tickFmt ? o.tickFmt(v) : v, 2, Y(v) + 4); });
+  (o.guides || []).forEach(g => { x.setLineDash([4, 4]); x.strokeStyle = g.c; x.beginPath(); x.moveTo(L, Y(g.v)); x.lineTo(w - R, Y(g.v)); x.stroke(); x.setLineDash([]); });
+  if (o.fill) {
+    x.fillStyle = o.fill; x.beginPath(); x.moveTo(X(t0), Y(yMin));
+    pts.forEach(p => x.lineTo(X(p.t), Y(Math.max(yMin, Math.min(yMax, p.v))))); x.lineTo(X(t1), Y(yMin)); x.fill();
+  }
+  x.strokeStyle = o.color || '#ffd23f'; x.lineWidth = o.lw || 1.6; x.beginPath();
+  pts.forEach((p, i) => { const px = X(p.t), py = Y(Math.max(yMin, Math.min(yMax, p.v))); i ? x.lineTo(px, py) : x.moveTo(px, py); }); x.stroke();
+  (o.marks || []).forEach(m => { x.fillStyle = m.c || '#ff5a5f'; x.beginPath(); x.arc(X(m.t), Y(Math.max(yMin, m.v)), 3.5, 0, 7); x.fill(); });
+  x.fillStyle = '#8a9aa6'; const f = o.xfmt || fmtD;
+  const n = Math.max(2, Math.min(6, Math.floor((w - L) / 90)));
+  for (let i = 0; i < n; i++) { const t = t0 + (t1 - t0) * i / (n - 1), s = f(t), px = X(t) - (i === n - 1 ? x.measureText(s).width : i ? x.measureText(s).width / 2 : 0); x.fillText(s, px, h - 5); }
+}
+function drawMain(canvas, d, hOverride) {
+  const h = loadHist(d.id), s = histSeries(h), cutoff = (h ? h.t0 : Date.now()) - range * DAY, pts = s.filter(p => p.t >= cutoff);
+  const xf = range <= 1 ? (t => new Date(t).toLocaleTimeString([], { hour: 'numeric' })) : fmtD;
+  if (metric === 'soc') {
+    lineChart(canvas, socSeries(pts, d.type), { yMin: 0, yMax: 100, ticks: [0, 25, 50, 75, 100], tickFmt: v => v + '%', color: '#3ddc84', fill: 'rgba(61,220,132,.15)', xfmt: xf }, hOverride);
+  } else {
+    lineChart(canvas, pts, { yMin: 11, yMax: 15, ticks: [11, 12, 13, 14, 15], tickFmt: v => v + 'V', color: '#ffd23f', fill: 'rgba(255,210,63,.12)', lw: 1.2,
+      guides: [{ v: CHARGING_V, c: '#2ad4c6' }], marks: findStarts(pts).map(x => ({ t: x.t, v: x.v })), xfmt: xf }, hOverride);
+  }
+  return h;
+}
+
+/* ---------- rendering ---------- */
+function render() {
+  const d = dev(current);
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
+  ['battery', 'drive', 'history', 'garage'].forEach(t => $('v-' + t).classList.toggle('hide', t !== tab));
+  const live = d && conns.has(d.id);
+  $('btDot').classList.toggle('on', !!live);
+  $('model').textContent = d ? d.model || 'Ancel' : '—';
+  $('vehName').textContent = d ? d.name : 'Battery Watch';
+  const m = d ? meta(d.id) : null;
+  $('vehSub').textContent = !d ? 'Add a vehicle in Garage' : (status[d.id] || (live ? 'Connected · live' : m.last ? 'Last reading ' + ago(m.last.t) : 'Not connected')) ;
+  if (tab === 'battery') renderBattery(d, m, live);
+  if (tab === 'drive') renderDrive(d, m, live);
+  if (tab === 'history') renderHistory(d, m);
+  if (tab === 'garage') renderGarage();
+}
+
+function renderBattery(d, m, live) {
+  if (!d) { $('carNote').textContent = 'Go to Garage → Add a vehicle.'; return; }
+  const r = m.last, st = r && batteryState(d, m);
+  if (r && r.starterPct != null) {
+    $('starterPct').textContent = r.starterPct; $('packFill').style.height = r.starterPct + '%';
+    $('starterState').textContent = r.starterPct >= 90 ? '● Ready' : r.starterPct >= 50 ? '● Charging up' : '● Low';
+    $('stVolt').textContent = r.starterVolt.toFixed(2) + ' V';
+  } else { $('starterPct').textContent = '—'; $('packFill').style.height = '0'; $('starterState').textContent = '—'; $('stVolt').textContent = '—'; }
+  if (!r) { ['carPct', 'carVolt', 'conf', 'temp', 'ancelPct'].forEach(k => $(k).textContent = '—'); $('carNote').textContent = 'Connecting to the starter…'; }
+  else {
+    $('carVolt').textContent = r.volt.toFixed(2) + ' V'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtF(r.tempC);
+    let soc, col, state;
+    if (st.charging) {
+      const rests = morningRest(histSeries(loadHist(d.id))), lr = rests[rests.length - 1];
+      soc = lr ? socFromVolt(lr.v, d.type) : null; col = 'var(--accent)'; state = '⚡ Charging';
+      $('carNote').textContent = 'Engine running or charger on — showing the last rested level.';
+      $('conf').textContent = '—'; $('conf').style.color = 'var(--muted)';
+    } else {
+      soc = st.soc; col = soc >= 75 ? 'var(--good)' : soc >= 50 ? 'var(--warn)' : 'var(--bad)';
+      state = (soc >= 75 ? '✓ Healthy' : soc >= 50 ? '! Getting low' : '! Low — charge it') + (st.conf === 'High' ? ' · rested' : '');
+      $('carNote').textContent = st.note;
+      $('conf').textContent = st.conf; $('conf').style.color = { High: 'var(--good)', Medium: 'var(--warn)', Low: 'var(--bad)' }[st.conf];
+    }
+    $('carPct').textContent = soc == null ? '—' : soc; $('carPctWrap').style.color = col;
+    $('carFill').style.height = (soc || 0) + '%'; $('carFill').style.background = col;
+    $('carState').textContent = state; $('carState').style.color = col;
+  }
+  document.querySelectorAll('#metricSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === metric));
+  document.querySelectorAll('#rangeSeg button').forEach(b => b.classList.toggle('on', +b.dataset.r === range));
+  $('chartTitle').textContent = 'Car battery';
+  const h = drawMain($('chart'), d);
+  $('chartNote').textContent = h ? (metric === 'soc' ? 'Accurate % from resting voltage (held steady while driving).' : 'Spikes are drives, flat stretches are parked. Red dots = engine starts.') + ` Synced ${ago(h.synced)}.`
+    : 'History loads from the starter after it connects.';
+  const lt = m.lastTrip;
+  $('lastTripCard').classList.toggle('hide', !lt);
+  if (lt) $('lastTrip').innerHTML = tripHtml(lt, fmtDT(lt.start));
+}
+
+function renderDrive(d, m, live) {
+  const r = m && m.last, running = live && r && r.volt >= RUN_V && Date.now() - r.t < 30000;
+  if (!d || !r) { $('driveVolt').textContent = '—'; pill($('modePill'), live ? 'Waiting for reading' : 'Not connected', 'p-mute'); }
+  else {
+    $('driveVolt').innerHTML = r.volt.toFixed(2) + '<span style="font-size:30px"> V</span>';
+    if (!running) { pill($('modePill'), 'Engine off', ''); $('modeNote').textContent = 'Start the engine to see the charging system live.'; }
+    else if (r.volt >= BOOST_V) { pill($('modePill'), 'Boost charging', 'p-good'); $('modeNote').textContent = 'Alternator is pushing full charge into the battery.'; }
+    else if (r.volt >= CHARGING_V) { pill($('modePill'), 'Charging', 'p-info'); $('modeNote').textContent = 'Battery is charging at a moderate rate.'; }
+    else { pill($('modePill'), 'Fuel-saving mode', 'p-warn'); $('modeNote').textContent = 'Smart charging turned the alternator down to save fuel — the battery is barely charging. Normal while cruising.'; }
+  }
+  const cutoff = Date.now() - 15 * 60000;
+  lineChart($('liveChart'), ((d && liveBuf[d.id]) || []).filter(p => p.t >= cutoff), { yMin: 11.5, yMax: 15, ticks: [12, 13, 14, 15], tickFmt: v => v + 'V',
+    guides: [{ v: CHARGING_V, c: '#2ad4c6' }, { v: BOOST_V, c: '#3ddc84' }], xfmt: t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) });
+  const tr = d && trips[d.id];
+  $('tripNow').innerHTML = tr ? '<div style="margin-top:12px">' + tripHtml(tr, 'This trip') + '</div>' : '';
+  renderWake();
+}
+
+function renderHistory(d, m) {
+  if (!d) return;
+  const s = histSeries(loadHist(d.id)), gr = s.length ? grade(d, s, m) : null;
+  if (gr) {
+    $('grade').textContent = gr.g; $('grade').style.color = gr.col; $('gradeSum').textContent = gr.sum;
+    $('reasons').innerHTML = gr.reasons.map(r => `<div class="reason"><b>${r[0]}</b><span>${esc(r[1])}</span></div>`).join('');
+  } else { $('grade').textContent = '—'; $('gradeSum').textContent = 'Connect to load history from the starter.'; $('reasons').innerHTML = ''; }
+  if (d.installed) { const mo = Math.round((Date.now() - new Date(d.installed + '-01').getTime()) / (30.44 * DAY)); $('ageText').textContent = 'Battery age ' + (mo >= 24 ? (mo / 12).toFixed(1) + ' yr' : mo + ' mo'); }
+  else $('ageText').textContent = 'Set install month in Garage';
+  // morning bars
+  const rests = morningRest(s).slice(-14), { x, w, h } = setupCanvas($('dailyChart'));
+  if (!rests.length) { x.fillStyle = '#8a9aa6'; x.fillText('No data yet', 38, h / 2); }
+  else {
+    const L = 38, B = 20, T = 8, lo = 11.9, hi = 12.9, bw = (w - L) / rests.length;
+    const Y = v => T + (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo) * (h - T - B);
+    [12.0, 12.4, 12.8].forEach(v => { x.strokeStyle = '#25313b'; x.beginPath(); x.moveTo(L, Y(v)); x.lineTo(w, Y(v)); x.stroke(); x.fillStyle = '#8a9aa6'; x.fillText(v.toFixed(1) + 'V', 2, Y(v) + 4); });
+    rests.forEach((r, i) => {
+      const soc = socFromVolt(r.v, d.type); x.fillStyle = soc >= 75 ? '#3ddc84' : soc >= 50 ? '#ffb020' : '#ff5a5f';
+      x.fillRect(L + i * bw + 3, Y(r.v), bw - 6, h - B - Y(r.v));
+      if (rests.length <= 8 || i % 2 === 0) { x.fillStyle = '#8a9aa6'; x.fillText(new Date(r.t).getDate(), L + i * bw + bw / 2 - 5, h - 5); }
+    });
+  }
+  const st = findStarts(s);
+  lineChart($('startChart'), st, { yMin: 10, yMax: 12.5, ticks: [10, 11, 12], tickFmt: v => v + 'V', guides: [{ v: 10.5, c: '#ffb020' }], color: '#2ad4c6',
+    marks: st.map(x => ({ t: x.t, v: x.v, c: x.v >= 10.5 ? '#3ddc84' : '#ffb020' })) });
+  $('startList').innerHTML = st.length ? st.slice().reverse().slice(0, 30).map(x => `<div><span>${fmtDT(x.t)}</span><span>${x.v.toFixed(2)} V</span></div>`).join('')
+    : '<div class="small">No starts found yet.</div>';
+}
+
+function renderGarage() {
+  $('garageList').innerHTML = devices.length ? devices.map(d => {
+    const m = meta(d.id), r = m.last, st = r && batteryState(d, m), live = conns.has(d.id);
+    let big = '—', p = ['No reading yet', ''];
+    if (r) { if (st.charging) { big = 'Charging'; p = ['Running', 'p-info']; } else { big = st.soc + '%'; p = st.soc >= 75 ? ['Healthy', 'p-good'] : st.soc >= 50 ? ['Getting low', 'p-warn'] : ['Low', 'p-bad']; } }
+    const gr = histSeries(loadHist(d.id)).length ? grade(d, histSeries(loadHist(d.id)), m) : null;
+    return `<div class="card gcard" data-id="${d.id}">
+      <div class="gtop"><b>${esc(d.name)} <span class="small">${esc(d.model || '')}</span></b><span class="pill ${p[1]}" style="font-size:12px;padding:4px 10px">${p[0]}</span></div>
+      <div class="gbody"><div><div class="gbig">${big}</div><div class="small">${live ? '● Live' : r ? ago(r.t) : 'Not connected'}${r ? ' · ' + r.volt.toFixed(2) + ' V' : ''}${r && r.starterPct != null ? ' · starter ' + r.starterPct + '%' : ''}</div></div>
+      <div style="text-align:right">${gr ? `<div class="small">Health</div><div class="gbig" style="color:${gr.col}">${gr.g}</div>` : ''}</div></div>
+      <div class="row"><button class="btn2" data-open="${d.id}">Open</button><button class="btn2" data-edit="${d.id}">Settings</button></div></div>`;
+  }).join('') : '<div class="card"><b>No vehicles yet</b><p class="small">Tap “Add a vehicle”, stand by the car, and pick its starter.</p></div>';
+  document.querySelectorAll('[data-open]').forEach(b => b.onclick = e => { e.stopPropagation(); select(b.dataset.open); tab = 'battery'; render(); });
+  document.querySelectorAll('[data-edit]').forEach(b => b.onclick = e => { e.stopPropagation(); openEdit(b.dataset.edit); });
+  $('wakeAutoIn').value = store.get('bw_wake_auto', true) ? '1' : '0';
+  $('ver').textContent = 'v' + APP_VERSION;
+}
+
+function select(id) { current = id; store.set('bw_current', id); }
+
+/* ---------- settings / edit ---------- */
+function openEdit(id) {
+  const d = dev(id); if (!d) return; editing = id;
+  $('editCard').classList.remove('hide'); $('editTitle').textContent = d.name; $('editSerial').textContent = 'Serial ' + serial(id);
+  $('nameIn').value = d.name; $('typeIn').value = d.type || 'flooded'; $('installIn').value = d.installed || '';
+  $('delConfirm').classList.add('hide'); $('delBtn').classList.remove('hide');
+  $('editCard').scrollIntoView({ behavior: 'smooth' });
+}
+$('saveBtn').onclick = () => { const d = dev(editing); if (!d) return; d.name = $('nameIn').value.trim() || d.name; d.type = $('typeIn').value; d.installed = $('installIn').value || null; store.set('bw_devices', devices); $('editCard').classList.add('hide'); toast('Saved'); render(); };
+$('cancelEdit').onclick = () => $('editCard').classList.add('hide');
+$('delBtn').onclick = () => { const d = dev(editing); $('delQ').textContent = 'Remove ' + d.name + '?'; $('delConfirm').classList.remove('hide'); $('delBtn').classList.add('hide'); };
+$('delNo').onclick = () => { $('delConfirm').classList.add('hide'); $('delBtn').classList.remove('hide'); };
+$('delYes').onclick = async () => {
+  const id = editing; await disconnectDev(id);
+  devices = devices.filter(d => d.id !== id); store.set('bw_devices', devices); ['bw_meta_', 'bw_hist_'].forEach(k => store.del(k + id));
+  if (current === id) select(devices[0] ? devices[0].id : null);
+  $('editCard').classList.add('hide'); toast('Vehicle removed'); render();
+};
+$('wakeAutoIn').onchange = () => { store.set('bw_wake_auto', $('wakeAutoIn').value === '1'); updateWake(); };
+
+/* ---------- Bluetooth ---------- */
+const conns = new Map();       // id -> {timer, hist...}
+const status = {};
+const liveBuf = {};
+let bleReady = false;
+async function ensureBle() {
+  if (bleReady) return true;
+  try { await BleClient.initialize({ androidNeverForLocation: false }); bleReady = true; }
+  catch (e) { toast('Bluetooth permission is needed: ' + (e.message || e), 5000); return false; }
+  try { if (!(await BleClient.isEnabled())) { await BleClient.requestEnable(); } } catch {}
+  return true;
+}
+
+function onReading(id, r) {
+  const m = meta(id); r.t = Date.now(); m.last = r;
+  if (r.volt >= RUN_V) m.lastCharging = r.t;
+  if (r.tempC != null && (m.maxTemp == null || r.tempC > m.maxTemp)) m.maxTemp = r.tempC;
+  trackTrip(id, r, m); saveMeta(id, m);
+  (liveBuf[id] = liveBuf[id] || []).push({ t: r.t, v: r.volt });
+  if (liveBuf[id].length > 400) liveBuf[id].splice(0, liveBuf[id].length - 400);
+  if (id === current || tab === 'garage') render();
+}
+function onPacket(id, raw) {
+  const c = conns.get(id); if (!c || raw.length < 16) return;
+  const p = decodePacket(raw);
+  if (c.histWant != null) {
+    if (p[0] === 0xd1 && p[1] === 0x55 && p[2] === 0x05) { c.histWant = ((p[4] << 8) | p[5]) * 4; c.histBuf = []; c.histLen = 0; c.histT0 = Date.now(); return; }
+    if (p[0] === 0xd1 && p[1] === 0x55 && p[2] === 0x07) { const r = parseRealtime(p); if (r) onReading(id, r); return; }
+    c.histBuf.push(p); c.histLen += p.length; c.histLast = Date.now();
+    status[id] = `Syncing history… ${Math.min(100, Math.round(c.histLen / (c.histWant || 1) * 100))}%`;
+    if (id === current) $('vehSub').textContent = status[id];
+    if (c.histWant && c.histLen >= c.histWant) finishHistory(id);
+    return;
+  }
+  const r = parseRealtime(p); if (r) onReading(id, r);
+}
+function finishHistory(id) {
+  const c = conns.get(id); if (!c || c.histWant == null) return;
+  const all = new Uint8Array(c.histLen); let o = 0; c.histBuf.forEach(b => { all.set(b, o); o += b.length; });
+  const recs = parseHistory(all.slice(0, c.histWant || all.length));
+  c.histWant = null; c.histBuf = null; delete status[id];
+  if (recs.length > 30) {
+    const h = { t0: Math.floor(c.histT0 / MIN2) * MIN2, synced: Date.now(), v: recs.map(r => r.v) };
+    if (!saveHist(id, h)) { h.v = h.v.slice(0, 6000); saveHist(id, h); }
+    toast(`History synced — ${(recs.length * 2 / 60 / 24).toFixed(1)} days`);
+  }
+  startPolling(id); render();
+}
+function startPolling(id) {
+  const c = conns.get(id); if (!c) return; clearInterval(c.timer);
+  const ask = () => BleClient.write(id, SVC, WR, toDV(REQ_REALTIME)).catch(() => {});
+  c.timer = setInterval(ask, 5000); ask();
+}
+async function syncHistory(id) {
+  const c = conns.get(id); if (!c) { toast('Connect to the starter first'); return; }
+  if (c.histWant != null) return;
+  clearInterval(c.timer);
+  Object.assign(c, { histWant: 0, histBuf: [], histLen: 0, histT0: Date.now(), histLast: Date.now() });
+  status[id] = 'Syncing history…'; render();
+  try { await BleClient.write(id, SVC, WR, toDV(REQ_HISTORY)); } catch { c.histWant = null; delete status[id]; startPolling(id); return; }
+  const watch = setInterval(() => { const cc = conns.get(id); if (!cc || cc.histWant == null) return clearInterval(watch); if (Date.now() - cc.histLast > 5000) { clearInterval(watch); finishHistory(id); } }, 1000);
+}
+let connecting = false;
+async function connectDev(id, quiet) {
+  if (conns.has(id) || connecting) return;
+  if (!(await ensureBle())) return;
+  connecting = true; status[id] = 'Connecting…'; if (id === current) render();
+  try {
+    await BleClient.connect(id, () => { const c = conns.get(id); if (c) { clearInterval(c.timer); conns.delete(id); } status[id] = null; delete status[id]; updateWake(); render(); }, { timeout: 12000 });
+    await BleClient.startNotifications(id, SVC, NT, dv => onPacket(id, new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)));
+    conns.set(id, { timer: null, histWant: null }); delete status[id];
+    startPolling(id);
+    const h = loadHist(id); if (!h || Date.now() - (h.synced || 0) > 6 * HOUR) setTimeout(() => syncHistory(id), 5000);
+  } catch (e) {
+    delete status[id]; try { await BleClient.disconnect(id); } catch {}
+    if (!quiet) toast("Couldn't reach the starter — get closer and close the Ancel app.", 4500);
+  } finally { connecting = false; render(); }
+}
+async function disconnectDev(id) {
+  const c = conns.get(id); if (c) clearInterval(c.timer); conns.delete(id);
+  try { await BleClient.disconnect(id); } catch {}
+}
+// keep trying saved vehicles while the app is open (current vehicle first)
+async function autoConnect() {
+  if (document.visibilityState !== 'visible' || !devices.length) return;
+  if (!(await ensureBle())) return;
+  const order = [current, ...devices.map(d => d.id).filter(i => i !== current)].filter(Boolean);
+  for (const id of order) if (!conns.has(id)) await connectDev(id, true);
+}
+
+/* ---------- add a vehicle (scan) ---------- */
+let scanning = false, scanTimer = null;
+async function openScan() {
+  if (!(await ensureBle())) return;
+  $('scanSheet').classList.remove('hide'); $('scanList').innerHTML = '<div class="small">Searching for Ancel starters…</div>';
+  const found = new Map();
+  const draw = () => {
+    const items = [...found.values()].sort((a, b) => b.rssi - a.rssi);
+    $('scanList').innerHTML = items.length ? items.map(f => {
+      const k = KNOWN[f.id], have = dev(f.id);
+      return `<div class="scanItem" data-id="${f.id}"><span><b>${esc(have ? have.name : k ? k[0] : 'Ancel starter')}</b><span class="sig">Serial ${serial(f.id)}${have ? ' · already added' : ''}</span></span><span class="sig">${f.rssi > -70 ? 'Strong' : f.rssi > -85 ? 'Medium' : 'Weak'} (${f.rssi})</span></div>`;
+    }).join('') : '<div class="small">Searching for Ancel starters…</div>';
+    document.querySelectorAll('.scanItem').forEach(el => el.onclick = () => pickScanned(el.dataset.id));
+  };
+  try {
+    scanning = true;
+    await BleClient.requestLEScan({ allowDuplicates: false }, res => {
+      const name = res.localName || (res.device && res.device.name) || '';
+      const uu = (res.uuids || []).map(u => u.toLowerCase());
+      if (name !== 'Engine Booster' && !/^BS\d/i.test(name) && !uu.includes(SVC)) return;
+      found.set(res.device.deviceId, { id: res.device.deviceId, rssi: res.rssi }); draw();
+    });
+    clearTimeout(scanTimer); scanTimer = setTimeout(stopScan, 25000);
+  } catch (e) { $('scanList').innerHTML = `<div class="small">Couldn't scan: ${esc(e.message || e)}</div>`; }
+}
+async function stopScan() { clearTimeout(scanTimer); if (scanning) { scanning = false; try { await BleClient.stopLEScan(); } catch {} } }
+async function pickScanned(id) {
+  await stopScan(); $('scanSheet').classList.add('hide');
+  if (!dev(id)) { const k = KNOWN[id]; devices.push({ id, name: k ? k[0] : 'My vehicle', model: k ? k[1] : 'Ancel', type: 'flooded' }); store.set('bw_devices', devices); }
+  select(id); tab = 'battery'; render();
+  await connectDev(id);
+  if (!KNOWN[id]) { tab = 'garage'; render(); openEdit(id); toast('Name your vehicle and set its battery type'); }
+}
+$('addBtn').onclick = openScan;
+$('scanClose').onclick = () => { stopScan(); $('scanSheet').classList.add('hide'); };
+
+/* ---------- vehicle picker (tap the name at the top) ---------- */
+$('vehicleBtn').onclick = () => {
+  if (!devices.length) { tab = 'garage'; render(); return; }
+  $('pickList').innerHTML = devices.map(d => `<div class="scanItem" data-id="${d.id}"><span><b>${esc(d.name)}</b><span class="sig">${esc(d.model || '')} · ${conns.has(d.id) ? 'live' : 'not connected'}</span></span><span>›</span></div>`).join('');
+  document.querySelectorAll('#pickList .scanItem').forEach(el => el.onclick = () => { select(el.dataset.id); $('pickSheet').classList.add('hide'); connectDev(el.dataset.id, true); render(); });
+  $('pickSheet').classList.remove('hide');
+};
+$('pickClose').onclick = () => $('pickSheet').classList.add('hide');
+
+/* ---------- tabs, chart controls, full screen ---------- */
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
+const bindSeg = (sel, fn) => document.querySelectorAll(sel + ' button').forEach(b => b.onclick = () => { fn(b); render(); if (!$('fsView').classList.contains('hide')) drawFs(); });
+bindSeg('#metricSeg', b => metric = b.dataset.m); bindSeg('#rangeSeg', b => range = +b.dataset.r);
+bindSeg('#fsMetric', b => metric = b.dataset.m); bindSeg('#fsRange', b => range = +b.dataset.r);
+$('syncBtn').onclick = () => current && syncHistory(current);
+
+function drawFs() {
+  const d = dev(current); if (!d) return;
+  document.querySelectorAll('#fsMetric button').forEach(b => b.classList.toggle('on', b.dataset.m === metric));
+  document.querySelectorAll('#fsRange button').forEach(b => b.classList.toggle('on', +b.dataset.r === range));
+  $('fsTitle').textContent = d.name + ' · ' + (metric === 'soc' ? 'State of charge' : 'Voltage');
+  const c = $('fsChart'), hAvail = Math.max(160, window.innerHeight - c.getBoundingClientRect().top - 14);
+  drawMain(c, d, hAvail);
+}
+async function openFs() {
+  $('fsView').classList.remove('hide');
+  try { await ScreenOrientation.lock({ orientation: 'landscape' }); } catch {}
+  setTimeout(drawFs, 350);
+}
+async function closeFs() {
+  $('fsView').classList.add('hide');
+  try { await ScreenOrientation.unlock(); } catch {}
+  setTimeout(render, 300);
+}
+$('fsBtn').onclick = openFs; $('fsBack').onclick = closeFs;
+window.addEventListener('resize', () => { if (!$('fsView').classList.contains('hide')) drawFs(); else render(); });
+
+/* ---------- drive mode: trips + keep screen on ---------- */
+const trips = {};
+function trackTrip(id, r, m) {
+  let tr = trips[id];
+  if (r.volt >= RUN_V) {
+    if (!tr) tr = trips[id] = { start: r.t, lastT: r.t, saving: 0, charging: 0, boost: 0, min: r.volt, max: r.volt, offSince: 0 };
+    const dt = Math.min(15000, r.t - tr.lastT);
+    if (r.volt >= BOOST_V) tr.boost += dt; else if (r.volt >= CHARGING_V) tr.charging += dt; else tr.saving += dt;
+    tr.min = Math.min(tr.min, r.volt); tr.max = Math.max(tr.max, r.volt); tr.lastT = r.t; tr.offSince = 0;
+  } else if (tr) {
+    if (!tr.offSince) tr.offSince = r.t;
+    if (r.t - tr.offSince > 60000) {
+      tr.end = tr.offSince; tr.dur = tr.end - tr.start;
+      if (tr.dur > 3 * 60000) m.lastTrip = { start: tr.start, end: tr.end, dur: tr.dur, saving: tr.saving, charging: tr.charging, boost: tr.boost, min: tr.min, max: tr.max };
+      delete trips[id];
+    }
+  }
+  updateWake();
+}
+function tripHtml(t, title) {
+  const tot = (t.saving + t.charging + t.boost) || 1, pc = x => Math.round(x / tot * 100);
+  const mins = Math.round((t.dur || (t.lastT - t.start)) / 60000), dtxt = mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min';
+  return `<div class="small">${esc(title)} · ${dtxt}</div>
+    <div style="display:flex;height:10px;border-radius:6px;overflow:hidden;margin:8px 0 6px;background:var(--card2)">
+      <div style="width:${pc(t.saving)}%;background:var(--warn)"></div><div style="width:${pc(t.charging)}%;background:var(--accent)"></div><div style="width:${pc(t.boost)}%;background:var(--good)"></div></div>
+    <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)"><span>Fuel-saving ${pc(t.saving)}%</span><span>Charging ${pc(t.charging)}%</span><span>Boost ${pc(t.boost)}%</span></div>
+    <div class="small" style="margin-top:6px">Voltage ${t.min.toFixed(2)}–${t.max.toFixed(2)} V</div>`;
+}
+let wakeManual = store.get('bw_wake_manual', false), awake = false, parkedAt = 0;
+function engineRunning() { for (const [id] of conns) { const m = meta(id); if (m.last && m.last.volt >= RUN_V && Date.now() - m.last.t < 30000) return true; } return false; }
+async function updateWake() {
+  const running = engineRunning();
+  if (running) parkedAt = 0; else if (!parkedAt) parkedAt = Date.now();
+  const autoWant = store.get('bw_wake_auto', true) && (running || (Object.keys(trips).length && Date.now() - parkedAt < 2 * 60000));
+  const want = wakeManual || autoWant;
+  try { if (want && !awake) { await KeepAwake.keepAwake(); awake = true; } else if (!want && awake) { await KeepAwake.allowSleep(); awake = false; } } catch {}
+  renderWake();
+}
+function renderWake() {
+  const b = $('wakeBtn'); b.textContent = wakeManual ? '☀ Screen on — tap to allow sleep' : '☀ Keep screen on'; b.classList.toggle('on', wakeManual);
+  $('wakeNote').textContent = wakeManual ? 'Screen stays on until you tap the button again.' : awake ? 'Screen stays on automatically while the engine runs.' : store.get('bw_wake_auto', true) ? 'Screen will stay on automatically while the engine runs.' : '';
+}
+$('wakeBtn').onclick = () => { wakeManual = !wakeManual; store.set('bw_wake_manual', wakeManual); updateWake(); };
+
+/* ---------- updates (GitHub releases) ---------- */
+const verNum = v => String(v).replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
+const newer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+async function checkUpdate(manual) {
+  try {
+    const rel = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`).then(r => r.json());
+    const asset = (rel.assets || []).find(a => a.name.endsWith('.apk'));
+    if (rel.tag_name && asset && newer(rel.tag_name, APP_VERSION)) {
+      $('updNote').innerHTML = `New version ${esc(rel.tag_name)} available. <a href="#" id="getUpd" style="color:var(--accent)">Download and install</a>`;
+      $('getUpd').onclick = e => { e.preventDefault(); Browser.open({ url: asset.browser_download_url }); };
+      if (!manual) toast(`Update ${rel.tag_name} available — see Garage`, 5000);
+    } else if (manual) $('updNote').textContent = 'You have the latest version.';
+    store.set('bw_upd_checked', Date.now());
+  } catch { if (manual) $('updNote').textContent = "Couldn't check for updates — no connection?"; }
+}
+$('updBtn').onclick = () => checkUpdate(true);
+
+/* ---------- Android back button + resume ---------- */
+App.addListener('backButton', () => {
+  if (!$('fsView').classList.contains('hide')) return closeFs();
+  if (!$('scanSheet').classList.contains('hide')) { stopScan(); return $('scanSheet').classList.add('hide'); }
+  if (!$('pickSheet').classList.contains('hide')) return $('pickSheet').classList.add('hide');
+  if (tab !== 'battery') { tab = 'battery'; return render(); }
+  App.minimizeApp();
+});
+App.addListener('resume', () => { autoConnect(); updateWake(); render(); });
+
+/* ---------- start ---------- */
+render();
+autoConnect();
+setInterval(autoConnect, 20000);
+setInterval(() => { if (!conns.size) render(); updateWake(); }, 30000);
+if (Date.now() - store.get('bw_upd_checked', 0) > 12 * HOUR) setTimeout(() => checkUpdate(false), 4000);
