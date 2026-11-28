@@ -184,6 +184,7 @@
     <section id="v-settings" class="hide">
       <div class="card">
         <div class="field"><div class="label">Name</div><input id="nameIn"></div>
+        <div class="small" id="serialText" style="margin-bottom:6px"></div>
         <div class="field"><div class="label">Battery type (check the battery label)</div>
           <select id="typeIn">
             <option value="flooded">Regular flooded lead-acid</option>
@@ -624,6 +625,7 @@ function renderStarts(d) {
 
 function renderSettings(d) {
   $('nameIn').value = d.name; $('typeIn').value = d.type || 'flooded';
+  $('serialText').textContent = d.mac ? 'Starter serial ' + d.mac.replace(/:/g, '') : '';
   $('installIn').value = d.installed || ''; $('autoIn').value = d.auto === false ? '0' : '1';
 }
 
@@ -698,13 +700,49 @@ async function syncHistory(id) {
   }, 1000);
 }
 
-async function connect(device, { silent = false } = {}) {
-  const id = device.id;
-  let svc, wr, nt, lastErr;
+// Each starter is identified by its Bluetooth address, read from the standard System ID field,
+// because Chrome on Android can hand out a new device id every time you pick it.
+async function readMac(server) {
+  try {
+    const di = await server.getPrimaryService('device_information');
+    const ch = await di.getCharacteristic('system_id');
+    const v = new Uint8Array((await ch.readValue()).buffer);
+    if (v.length !== 8) return null;
+    const r = [...v].reverse();
+    return [r[0], r[1], r[2], r[5], r[6], r[7]].map(b => b.toString(16).padStart(2, '0')).join(':').toUpperCase();
+  } catch { return null; }
+}
+// Ancel's serial number is the starter's Bluetooth address, so known starters get their names automatically.
+const KNOWN = {
+  'DC:04:5A:24:F7:84': '24 Frontier (BS300)',
+  'C8:17:F5:B7:6D:F8': '15 RAV4 (BS200)',
+  'C8:17:F5:22:1B:C4': 'Box (BS200)',
+};
+function resolveRecord(device, mac) {
+  let rec = mac ? devices.find(d => d.mac === mac) : devices.find(d => d.bleId === device.id);
+  if (!rec) {
+    rec = { id: 'v' + (mac ? mac.replace(/:/g, '') : Date.now()), mac,
+            name: (mac && KNOWN[mac]) || (mac ? 'Starter ' + mac.slice(-5) : 'Starter'), type: 'flooded', auto: true };
+    devices.push(rec);
+  }
+  rec.bleId = device.id;
+  store.set('bw_devices', devices);
+  return rec;
+}
+// one-time reset of vehicles saved before starters were told apart by serial number
+if (!store.get('bw_v3', false)) {
+  devices.filter(d => !d.mac).forEach(d => { try { localStorage.removeItem('bw_hist_' + d.id); localStorage.removeItem('bw_meta_' + d.id); } catch {} });
+  devices = devices.filter(d => d.mac); store.set('bw_devices', devices); current = null; store.set('bw_current', null);
+  store.set('bw_v3', true);
+}
+
+async function connect(device, { silent = false, preferId = null } = {}) {
+  const tmp = preferId || device.id;
+  let server, svc, wr, nt, lastErr;
   for (let attempt = 1; attempt <= (silent ? 2 : 5); attempt++) {
     try {
-      msgs[id] = 'Connecting… (try ' + attempt + ')'; if (id === current) $('statusText').textContent = msgs[id];
-      let server = await device.gatt.connect();
+      msgs[tmp] = 'Connecting… (try ' + attempt + ')'; if (tmp === current) $('statusText').textContent = msgs[tmp];
+      server = await device.gatt.connect();
       await new Promise(r => setTimeout(r, 600));
       if (!device.gatt.connected) server = await device.gatt.connect();
       svc = await server.getPrimaryService(SVC);
@@ -712,22 +750,23 @@ async function connect(device, { silent = false } = {}) {
       break;
     } catch (e) { lastErr = e; svc = null; try { device.gatt.disconnect(); } catch {} await new Promise(r => setTimeout(r, 1000 * attempt)); }
   }
-  if (!svc) { delete msgs[id]; throw lastErr; }
+  delete msgs[tmp];
+  if (!svc) throw lastErr;
+  const mac = await readMac(server);
+  const rec = resolveRecord(device, mac);
+  const id = rec.id;
+  if (!silent || current === preferId) { current = id; store.set('bw_current', current); }   // show whichever starter actually answered
+  if (conns.has(id)) { const old = conns.get(id); clearInterval(old.timer); conns.delete(id); }
   await nt.startNotifications();
   nt.addEventListener('characteristicvaluechanged', e => {
     const raw = new Uint8Array(e.target.value.buffer.slice(e.target.value.byteOffset, e.target.value.byteOffset + e.target.value.byteLength));
     if (raw.length >= 16) onPacket(id, raw);
   });
-  if (!device._bwListen) {
-    device._bwListen = true;
-    device.addEventListener('gattserverdisconnected', () => {
-      const c = conns.get(id); if (c) { clearInterval(c.timer); conns.delete(id); msgs[id] = 'Starter dropped the connection — tap Connect to retry.'; render(); }
-    });
-  }
+  device.addEventListener('gattserverdisconnected', () => {
+    const c = conns.get(id); if (c && c.device === device) { clearInterval(c.timer); conns.delete(id); msgs[id] = 'Starter dropped the connection — tap Connect to retry.'; render(); }
+  });
   conns.set(id, { device, wr, timer: null, histWant: null });
-  delete msgs[id];
   startPolling(id);
-  // auto-sync history if it's older than 6 hours
   const h = loadHist(id);
   if (!h || Date.now() - (h.synced || 0) > 6 * HOUR) setTimeout(() => syncHistory(id), 6000);
   render();
@@ -742,31 +781,23 @@ async function knownDevices() {
   if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return [];
   try { return await navigator.bluetooth.getDevices(); } catch { return []; }
 }
-const pick = () => navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SVC] });
-
-function addDevice(device) {
-  if (!dev(device.id)) {
-    const nm = device.name === 'Engine Booster' ? 'BS300' : (device.name || 'Starter');
-    devices.push({ id: device.id, name: nm, type: 'flooded', auto: true });
-    store.set('bw_devices', devices);
-  }
-}
+const pick = () => navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SVC, 'device_information'] });
 
 $('addBtn').onclick = async () => {
   try {
     const device = await pick();
-    addDevice(device); current = device.id; store.set('bw_current', current); view = 'now'; render();
-    if (!conns.has(device.id)) await connect(device);
-  } catch (e) { if (e.name !== 'NotFoundError') showErr(current, e); }
+    current = null; view = 'now';
+    await connect(device);
+  } catch (e) { if (e.name !== 'NotFoundError') showErr(current, e); else render(); }
 };
 $('connBtn').onclick = async () => {
   const id = current;
   if (conns.has(id)) return disconnect(id);
   try {
-    let device = (await knownDevices()).find(x => x.id === id);
+    const d = dev(id);
+    let device = d && d.bleId ? (await knownDevices()).find(x => x.id === d.bleId) : null;
     if (!device) device = await pick();
-    if (device.id !== id) { addDevice(device); current = device.id; store.set('bw_current', current); }
-    await connect(device);
+    await connect(device, { preferId: id });
   } catch (e) { if (e.name !== 'NotFoundError') showErr(id, e); else render(); }
 };
 function showErr(id, e) {
@@ -801,7 +832,7 @@ window.addEventListener('resize', () => render());
 async function autoConnect() {
   const known = await knownDevices();
   for (const device of known) {
-    const d = dev(device.id); if (!d || d.auto === false || conns.has(device.id)) continue;
+    const d = devices.find(x => x.bleId === device.id || x.id === device.id); if (!d || d.auto === false || conns.has(d.id)) continue;
     try {
       if (device.watchAdvertisements) {
         // only connect when the starter is actually nearby
@@ -810,8 +841,8 @@ async function autoConnect() {
         const ok = await seen; try { device.unwatchAdvertisements && device.unwatchAdvertisements(); } catch {}
         if (!ok) continue;
       }
-      await connect(device, { silent: true });
-    } catch { delete msgs[device.id]; render(); }
+      await connect(device, { silent: true, preferId: d.id });
+    } catch { delete msgs[d.id]; render(); }
   }
 }
 
