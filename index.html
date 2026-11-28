@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1116">
 <title>Battery Watch</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   :root{
     --bg:#0b1116; --card:#141c23; --card2:#1a242d; --line:#25313b;
@@ -71,7 +74,10 @@
 <body>
 <header>
   <div><h1>Battery Watch</h1><div class="sub">Reads Ancel BS300 / BS200 starters directly</div></div>
-  <button class="btn2" id="addBtn" style="width:auto;padding:9px 12px">+ Add</button>
+  <div style="display:flex;gap:8px">
+    <button class="btn2 hide" id="installBtn" style="width:auto;padding:9px 12px">Install app</button>
+    <button class="btn2" id="addBtn" style="width:auto;padding:9px 12px">+ Add</button>
+  </div>
 </header>
 
 <div class="tabs" id="tabs"></div>
@@ -108,11 +114,22 @@
     <section id="v-now">
       <!-- Live charging view (only while running/charging) -->
       <div class="card hide" id="driveCard">
-        <div class="head"><span class="label">Charging system — live</span><span class="pill p-info" id="modePill">—</span></div>
-        <div class="mid" style="color:var(--volt);margin-top:8px" id="driveVolt">—</div>
-        <div class="small" id="modeNote"></div>
-        <canvas id="liveChart" height="120" style="margin-top:10px"></canvas>
+        <div class="head"><span class="label">Drive mode — live</span>
+          <button class="btn2" id="wakeBtn" style="padding:7px 12px;font-size:13px">☀ Keep screen on</button></div>
+        <div style="text-align:center;margin:14px 0 6px">
+          <div style="font-size:64px;font-weight:700;line-height:1;color:var(--volt);font-variant-numeric:tabular-nums" id="driveVolt">—</div>
+          <div style="margin-top:10px"><span class="pill p-info" id="modePill" style="font-size:15px;padding:6px 14px">—</span></div>
+          <div class="small" id="modeNote" style="margin-top:8px"></div>
+        </div>
+        <canvas id="liveChart" height="120" style="margin-top:6px"></canvas>
         <div class="small" style="margin-top:6px">Last 15 minutes. Dashed lines: 13.3 V (charging) and 14.0 V (boost).</div>
+        <div id="tripNow" style="margin-top:12px"></div>
+        <div class="small" id="wakeNote" style="margin-top:8px"></div>
+      </div>
+
+      <div class="card hide" id="lastTripCard">
+        <div class="label">Last trip</div>
+        <div id="lastTrip" style="margin-top:8px"></div>
       </div>
 
       <div class="card">
@@ -194,6 +211,8 @@
         <div class="field"><div class="label">Battery installed (month)</div><input id="installIn" type="month"></div>
         <div class="field"><div class="label">Connect automatically when the app opens</div>
           <select id="autoIn"><option value="1">Yes</option><option value="0">No</option></select></div>
+        <div class="field"><div class="label">Keep screen on automatically while the engine runs (all vehicles)</div>
+          <select id="wakeAutoIn"><option value="1">Yes</option><option value="0">No</option></select></div>
         <div class="btnrow"><button class="btn" id="saveBtn">Save</button></div>
         <div class="btnrow"><button class="btn2" id="delBtn" style="color:var(--bad)">Remove this vehicle</button></div>
         <div class="card hide" id="delConfirm" style="margin:10px 0 0;border-color:var(--bad)">
@@ -207,7 +226,7 @@
 
     <div class="btnrow"><button class="btn" id="connBtn">Connect</button></div>
   </div>
-  <footer>Read-only: this app only asks the starter for readings. Created by Jason Chaplinski.</footer>
+  <footer>Read-only: this app only asks the starter for readings. Created by Jason Chaplinski. · v<span id="ver"></span></footer>
 </main>
 
 <script>
@@ -446,7 +465,8 @@ function grade(d, s, m) {
 
 /* ---------- Charts (canvas) ---------- */
 function setupCanvas(c) {
-  const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = +c.getAttribute('height');
+  if (!c.dataset.h) c.dataset.h = c.getAttribute('height');      // remember the design height once
+  const dpr = Math.min(window.devicePixelRatio || 1, 3), w = c.clientWidth || 300, h = +c.dataset.h;
   c.width = w * dpr; c.height = h * dpr; c.style.height = h + 'px';
   const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
   x.font = '11px system-ui'; return { x, w, h };
@@ -550,7 +570,9 @@ function renderNow(d, m, r, live) {
   const running = live && r.volt >= RUN_V;
   $('driveCard').classList.toggle('hide', !running);
   if (running) {
-    $('driveVolt').textContent = r.volt.toFixed(2) + ' V';
+    $('driveVolt').innerHTML = r.volt.toFixed(2) + '<span style="font-size:28px"> V</span>';
+    const tr = trips[d.id];
+    $('tripNow').innerHTML = tr ? tripHtml(tr, 'This trip') : '';
     if (r.volt >= BOOST_V) { pill($('modePill'), 'Boost charging', 'p-good'); $('modeNote').textContent = 'Alternator is pushing full charge into the battery.'; }
     else if (r.volt >= CHARGING_V) { pill($('modePill'), 'Charging', 'p-info'); $('modeNote').textContent = 'Battery is being charged at a moderate rate.'; }
     else { pill($('modePill'), 'Fuel-saving mode', 'p-warn'); $('modeNote').textContent = "Nissan's smart charging has lowered the alternator to save fuel — the battery is barely charging right now. Normal while cruising."; }
@@ -558,6 +580,9 @@ function renderNow(d, m, r, live) {
     lineChart($('liveChart'), lv.filter(p => p.t >= cutoff), { yMin: 11.5, yMax: 15, guides: [{ v: CHARGING_V, c: '#2ad4c6' }, { v: BOOST_V, c: '#3ddc84' }],
       xfmt: t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) });
   }
+  const lt = meta(d.id).lastTrip;
+  $('lastTripCard').classList.toggle('hide', running || !lt);
+  if (lt && !running) $('lastTrip').innerHTML = tripHtml(lt, fmtDT(lt.start));
   if (st.charging) {
     pill($('statePill'), 'Charging', 'p-info');
     const s = histSeries(d.id), rests = morningRest(s), lastRest = rests[rests.length - 1];
@@ -633,6 +658,7 @@ function renderSettings(d) {
   $('nameIn').value = d.name; $('typeIn').value = d.type || 'flooded';
   $('serialText').textContent = d.mac ? 'Starter serial ' + d.mac.replace(/:/g, '') : '';
   $('installIn').value = d.installed || ''; $('autoIn').value = d.auto === false ? '0' : '1';
+  $('wakeAutoIn').value = store.get('bw_wake_auto', true) ? '1' : '0';
 }
 
 /* ---------- Bluetooth ---------- */
@@ -649,11 +675,73 @@ function onReading(id, r) {
     if (m.maxTemp == null || r.tempC > m.maxTemp) m.maxTemp = r.tempC;
     if (r.tempC >= 49) m.hotSamples = (m.hotSamples || 0) + 1;
   }
+  trackTrip(id, r, m);
   saveMeta(id, m);
   (liveBuf[id] = liveBuf[id] || []).push({ t: r.t, v: r.volt });
   if (liveBuf[id].length > 400) liveBuf[id].splice(0, liveBuf[id].length - 400);
   if (id === current || current === null) render();
 }
+
+/* ---------- Drive mode: trips + keep screen on ---------- */
+const trips = {};                      // id -> trip in progress
+function trackTrip(id, r, m) {
+  let tr = trips[id];
+  if (r.volt >= RUN_V) {
+    if (!tr) tr = trips[id] = { start: r.t, lastT: r.t, saving: 0, charging: 0, boost: 0, min: r.volt, max: r.volt, offSince: 0 };
+    const dt = Math.min(15000, r.t - tr.lastT);
+    if (r.volt >= BOOST_V) tr.boost += dt; else if (r.volt >= CHARGING_V) tr.charging += dt; else tr.saving += dt;
+    tr.min = Math.min(tr.min, r.volt); tr.max = Math.max(tr.max, r.volt); tr.lastT = r.t; tr.offSince = 0;
+  } else if (tr) {
+    if (!tr.offSince) tr.offSince = r.t;
+    if (r.t - tr.offSince > 60000) {        // parked for a minute: trip is over
+      tr.end = tr.offSince; tr.dur = tr.end - tr.start;
+      if (tr.dur > 3 * 60000) m.lastTrip = { start: tr.start, end: tr.end, dur: tr.dur, saving: tr.saving, charging: tr.charging, boost: tr.boost, min: tr.min, max: tr.max };
+      delete trips[id];
+    }
+  }
+  updateWake();
+}
+function tripHtml(t, title) {
+  const tot = (t.saving + t.charging + t.boost) || 1, pc = x => Math.round(x / tot * 100);
+  const dur = (t.dur || (t.lastT - t.start)), mins = Math.round(dur / 60000);
+  const dtxt = mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min';
+  return `<div class="small">${escapeHtml(title)} · ${dtxt}</div>
+    <div style="display:flex;height:10px;border-radius:6px;overflow:hidden;margin:8px 0 6px;background:var(--card2)">
+      <div style="width:${pc(t.saving)}%;background:var(--warn)"></div><div style="width:${pc(t.charging)}%;background:var(--accent)"></div><div style="width:${pc(t.boost)}%;background:var(--good)"></div></div>
+    <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)">
+      <span>Fuel-saving ${pc(t.saving)}%</span><span>Charging ${pc(t.charging)}%</span><span>Boost ${pc(t.boost)}%</span></div>
+    <div class="small" style="margin-top:6px">Voltage ${t.min.toFixed(2)}–${t.max.toFixed(2)} V</div>`;
+}
+
+let wakeManual = store.get('bw_wake_manual', false);   // the button
+let wakeLock = null, parkedAt = 0;
+function engineRunning() {
+  for (const [id] of conns) { const m = meta(id); if (m.last && m.last.volt >= RUN_V && Date.now() - m.last.t < 30000) return true; }
+  return false;
+}
+async function updateWake() {
+  const auto = store.get('bw_wake_auto', true);
+  const running = engineRunning();
+  if (running) parkedAt = 0; else if (!parkedAt) parkedAt = Date.now();
+  const autoWant = auto && (running || (parkedAt && Date.now() - parkedAt < 2 * 60000 && Object.keys(trips).length));
+  const want = (wakeManual || autoWant) && document.visibilityState === 'visible';
+  if (!('wakeLock' in navigator)) { $('wakeNote').textContent = 'This browser cannot keep the screen on.'; return; }
+  try {
+    if (want && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; renderWake(); }); }
+    if (!want && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch { wakeLock = null; }
+  renderWake();
+}
+function renderWake() {
+  const b = $('wakeBtn'); if (!b) return;
+  b.textContent = wakeManual ? '☀ Screen on — tap to allow sleep' : '☀ Keep screen on';
+  b.style.background = wakeManual ? 'var(--accent)' : ''; b.style.color = wakeManual ? '#062420' : '';
+  $('wakeNote').textContent = wakeManual ? 'Screen stays on until you tap the button again.'
+    : (wakeLock ? 'Screen stays on automatically while the engine runs.' : (store.get('bw_wake_auto', true) ? 'Screen will stay on automatically while the engine runs.' : ''));
+}
+$('wakeBtn').onclick = () => { wakeManual = !wakeManual; store.set('bw_wake_manual', wakeManual); updateWake(); };
+document.addEventListener('visibilitychange', () => updateWake());
+setInterval(updateWake, 15000);
 
 function onPacket(id, raw) {
   const c = conns.get(id); if (!c) return;
@@ -817,6 +905,7 @@ $('saveBtn').onclick = () => {
   const d = dev(current); if (!d) return;
   d.name = $('nameIn').value.trim() || d.name; d.type = $('typeIn').value;
   d.installed = $('installIn').value || null; d.auto = $('autoIn').value === '1';
+  store.set('bw_wake_auto', $('wakeAutoIn').value === '1'); updateWake();
   store.set('bw_devices', devices); view = 'now'; render();
 };
 $('delBtn').onclick = () => {
@@ -853,10 +942,21 @@ async function autoConnect() {
   }
 }
 
+/* ---------- Installable app + automatic updates ---------- */
+const APP_VERSION = '2026.11.28b';
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').then(reg => reg.update()).catch(() => {});
+}
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('installBtn').classList.remove('hide'); });
+$('installBtn').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('installBtn').classList.add('hide'); };
+window.addEventListener('appinstalled', () => $('installBtn').classList.add('hide'));
+
 if (!navigator.bluetooth) { $('unsupported').classList.remove('hide'); $('addBtn').disabled = true; }
 if (current && !dev(current)) current = null;
 render();
 if (navigator.bluetooth) autoConnect();
+$('ver').textContent = APP_VERSION;
 setInterval(() => { if (!conns.size) render(); }, 60000);   // keep "x min ago" fresh
 </script>
 </body>
