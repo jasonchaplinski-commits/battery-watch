@@ -1,0 +1,28 @@
+name: Publish signed APK
+
+# Publishes an APK that was signed outside CI (used until the signing secrets are added).
+on:
+  push:
+    branches: [android-app]
+    paths: ['signed/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Read version
+        run: echo "APP_VERSION=$(tr -d '[:space:]' < signed/version.txt)" >> "$GITHUB_ENV"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: Battery Watch ${{ env.APP_VERSION }}
+          files: signed/BatteryWatch.apk
+          make_latest: true
+          body: |
+            Battery Watch for Android ${{ env.APP_VERSION }}.
+            Download BatteryWatch.apk on your phone and open it to install or update.
