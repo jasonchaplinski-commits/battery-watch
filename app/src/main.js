@@ -49,6 +49,19 @@ let toastT; function toast(msg, ms = 3500) { const t = $('toast'); t.textContent
 const RUN_LATCH = 5 * 60000;
 const isRunning = m => !!(m && m.lastCharging && m.last && m.last.t - m.lastCharging < RUN_LATCH && Date.now() - m.last.t < 60000);
 
+/* ---------- starter state ---------- */
+// The starter only counts as charging when its readings are actually climbing over the last few minutes.
+// A full pack resting at 13.8 V is just sitting there (Ancel calls this "Idle"), whatever its percentage.
+function starterState(id, r) {
+  const pts = (liveBuf[id] || []).filter(p => p.sv != null && r.t - p.t <= 5 * 60000);
+  const first = pts[0], rising = !!first && r.t - first.t >= 60000 &&
+    (r.starterVolt - first.sv >= 0.05 || r.starterPct - first.sp >= 2);
+  if (rising && r.starterPct < 100) return '⚡ Charging up';
+  if (r.starterPct >= 90) return '● Ready';
+  if (r.starterPct >= 50) return '● Idle';
+  return '● Low';
+}
+
 /* ---------- battery state ---------- */
 function batteryState(d, m) {
   const r = m.last; if (!r) return null;
@@ -138,7 +151,7 @@ function renderBattery(d, m, live) {
   const r = m.last, st = r && batteryState(d, m);
   if (r && r.starterPct != null) {
     $('starterPct').textContent = r.starterPct; $('packFill').style.height = r.starterPct + '%';
-    $('starterState').textContent = r.starterPct >= 90 ? '● Ready' : r.starterPct >= 50 ? '● Charging up' : '● Low';
+    $('starterState').textContent = starterState(d.id, r);
     $('stVolt').textContent = r.starterVolt.toFixed(2) + ' V';
   } else { $('starterPct').textContent = '—'; $('packFill').style.height = '0'; $('starterState').textContent = '—'; $('stVolt').textContent = '—'; }
   if (!r) { ['carPct', 'carVolt', 'conf', 'temp', 'ancelPct'].forEach(k => $(k).textContent = '—'); $('carNote').textContent = 'Connecting to the starter…'; }
@@ -277,7 +290,7 @@ function onReading(id, r) {
   if (r.volt >= RUN_V) m.lastCharging = r.t;
   if (r.tempC != null && (m.maxTemp == null || r.tempC > m.maxTemp)) m.maxTemp = r.tempC;
   trackTrip(id, r, m); saveMeta(id, m);
-  (liveBuf[id] = liveBuf[id] || []).push({ t: r.t, v: r.volt });
+  (liveBuf[id] = liveBuf[id] || []).push({ t: r.t, v: r.volt, sv: r.starterVolt, sp: r.starterPct });
   if (liveBuf[id].length > 400) liveBuf[id].splice(0, liveBuf[id].length - 400);
   if (id === current || tab === 'garage') render();
 }
