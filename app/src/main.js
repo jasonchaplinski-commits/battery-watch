@@ -48,6 +48,19 @@ let toastT; function toast(msg, ms = 3500) { const t = $('toast'); t.textContent
 // so the engine counts as running until there has been no charging voltage for 5 minutes.
 const RUN_LATCH = 5 * 60000;
 const isRunning = m => !!(m && m.lastCharging && m.last && m.last.t - m.lastCharging < RUN_LATCH && Date.now() - m.last.t < 60000);
+// A single blip over 13 V (the starter switching modes, a module waking up) isn't the engine:
+// charging voltage has to hold for 30 s before we call it running. Once running, any charging reading counts.
+const SUSTAIN = 30000;
+const chgSince = {};
+// Parked and the voltage has fallen noticeably in the last 15 min = something is drawing power right now.
+const DRAW_DROP = 0.15;
+function powerDraw(id, r, m) {
+  if (m.lastCharging && r.t - m.lastCharging < 30 * 60000) return null;   // just parked: that's surface charge fading, not a load
+  const pts = (liveBuf[id] || []).filter(p => r.t - p.t <= 15 * 60000 && p.v < RUN_V);
+  if (pts.length < 3) return null;
+  const top = pts.reduce((a, p) => p.v > a.v ? p : a);
+  return top.v - r.volt >= DRAW_DROP && top.t < r.t ? { before: top.v, drop: top.v - r.volt, since: top.t } : null;
+}
 
 /* ---------- starter state ---------- */
 // The starter only counts as charging when its readings are actually climbing over the last few minutes.
@@ -157,12 +170,17 @@ function renderBattery(d, m, live) {
   if (!r) { ['carPct', 'carVolt', 'conf', 'temp', 'ancelPct'].forEach(k => $(k).textContent = '—'); $('carNote').textContent = 'Connecting to the starter…'; }
   else {
     $('carVolt').textContent = r.volt.toFixed(2) + ' V'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtF(r.tempC);
-    let soc, col, state;
+    let soc, col, state, dr;
     if (st.charging) {
       const rests = morningRest(histSeries(loadHist(d.id))), lr = rests[rests.length - 1];
-      soc = lr ? socFromVolt(lr.v, d.type) : null; col = 'var(--accent)'; state = '⚡ Charging';
-      $('carNote').textContent = 'Engine running or charger on — showing the last rested level.';
+      soc = lr ? socFromVolt(lr.v, d.type) : null; col = 'var(--accent)';
+      state = r.volt >= BOOST_V ? '⚡ Boost charging' : r.volt >= CHARGING_V ? '⚡ Charging' : r.volt >= RUN_V ? '● Running · fuel-saving' : '● Running · alternator resting';
+      $('carNote').textContent = 'Engine running (or charger on). Live voltage is the alternator, not the charge level, so this shows the last rested level.';
       $('conf').textContent = '—'; $('conf').style.color = 'var(--muted)';
+    } else if ((dr = live && powerDraw(d.id, r, m))) {
+      soc = socFromVolt(dr.before, d.type); col = 'var(--warn)'; state = '⚠ Power draw';
+      $('carNote').textContent = `Something is drawing power right now — voltage fell ${dr.drop.toFixed(2)} V in the last ${Math.max(1, Math.round((r.t - dr.since) / 60000))} min (door open, lights, truck waking up, or the starter refilling itself). Showing the level from before the drop; it reads right again once things go quiet.`;
+      $('conf').textContent = 'Low'; $('conf').style.color = 'var(--bad)';
     } else {
       soc = st.soc; col = soc >= 75 ? 'var(--good)' : soc >= 50 ? 'var(--warn)' : 'var(--bad)';
       state = (soc >= 75 ? '✓ Healthy' : soc >= 50 ? '! Getting low' : '! Low — charge it') + (st.conf === 'High' ? ' · rested' : '');
@@ -287,7 +305,10 @@ async function ensureBle() {
 
 function onReading(id, r) {
   const m = meta(id); r.t = Date.now(); m.last = r;
-  if (r.volt >= RUN_V) m.lastCharging = r.t;
+  if (r.volt >= RUN_V) {
+    if (!chgSince[id]) chgSince[id] = r.t;
+    if (isRunning(m) || r.t - chgSince[id] >= SUSTAIN) m.lastCharging = r.t;
+  } else chgSince[id] = 0;
   if (r.tempC != null && (m.maxTemp == null || r.tempC > m.maxTemp)) m.maxTemp = r.tempC;
   trackTrip(id, r, m); saveMeta(id, m);
   (liveBuf[id] = liveBuf[id] || []).push({ t: r.t, v: r.volt, sv: r.starterVolt, sp: r.starterPct });
@@ -439,7 +460,7 @@ window.addEventListener('resize', () => { if (!$('fsView').classList.contains('h
 const trips = {};
 function trackTrip(id, r, m) {
   let tr = trips[id];
-  if (r.volt >= RUN_V || (tr && r.t - m.lastCharging < RUN_LATCH)) {
+  if (isRunning(m)) {
     if (!tr) tr = trips[id] = { start: r.t, lastT: r.t, saving: 0, charging: 0, boost: 0, min: r.volt, max: r.volt, offSince: 0 };
     const dt = Math.min(15000, r.t - tr.lastT);
     if (r.volt >= BOOST_V) tr.boost += dt; else if (r.volt >= CHARGING_V) tr.charging += dt; else if (r.volt >= RUN_V) tr.saving += dt; else tr.pend = (tr.pend || 0) + dt;
