@@ -164,10 +164,17 @@ function renderBattery(d, m, live) {
   const r = m.last, st = r && batteryState(d, m);
   if (r && r.starterPct != null) {
     $('starterPct').textContent = r.starterPct; $('packFill').style.height = r.starterPct + '%';
-    $('starterState').textContent = starterState(d.id, r);
+    $('starterState').textContent = (!live && Date.now() - r.t > 2 * 60000) ? '○ Last seen ' + ago(r.t) : starterState(d.id, r);
     $('stVolt').textContent = r.starterVolt.toFixed(2) + ' V';
   } else { $('starterPct').textContent = '—'; $('packFill').style.height = '0'; $('starterState').textContent = '—'; $('stVolt').textContent = '—'; }
   if (!r) { ['carPct', 'carVolt', 'conf', 'temp', 'ancelPct'].forEach(k => $(k).textContent = '—'); $('carNote').textContent = 'Connecting to the starter…'; }
+  else if (!live && Date.now() - r.t > 2 * 60000) {
+    $('carVolt').textContent = r.volt.toFixed(2) + ' V'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtF(r.tempC);
+    $('carPct').textContent = '—'; $('carPctWrap').style.color = 'var(--muted)';
+    $('carFill').style.height = '0'; $('carState').textContent = '○ Not connected'; $('carState').style.color = 'var(--muted)';
+    $('conf').textContent = '—'; $('conf').style.color = 'var(--muted)';
+    $('carNote').textContent = `Reconnecting… These numbers are from ${ago(r.t)}. Stay near the truck and close the Ancel app if it's open.`;
+  }
   else {
     $('carVolt').textContent = r.volt.toFixed(2) + ' V'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtF(r.tempC);
     let soc, col, state, dr;
@@ -357,31 +364,65 @@ async function syncHistory(id) {
 }
 let connecting = false;
 async function connectDev(id, quiet) {
-  if (conns.has(id) || connecting) return;
-  if (!(await ensureBle())) return;
+  if (conns.has(id) || connecting) return false;
+  if (!(await ensureBle())) return false;
   connecting = true; status[id] = 'Connecting…'; if (id === current) render();
-  try {
-    await BleClient.connect(id, () => { const c = conns.get(id); if (c) { clearInterval(c.timer); conns.delete(id); } status[id] = null; delete status[id]; updateWake(); render(); }, { timeout: 12000 });
-    await BleClient.startNotifications(id, SVC, NT, dv => onPacket(id, new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)));
-    conns.set(id, { timer: null, histWant: null }); delete status[id];
-    startPolling(id);
-    const h = loadHist(id); if (!h || Date.now() - (h.synced || 0) > 6 * HOUR) setTimeout(() => syncHistory(id), 5000);
-  } catch (e) {
-    delete status[id]; try { await BleClient.disconnect(id); } catch {}
-    if (!quiet) toast("Couldn't reach the starter — get closer and close the Ancel app.", 4500);
-  } finally { connecting = false; render(); }
+  let ok = false;
+  for (let attempt = 1; attempt <= 2 && !ok; attempt++) {
+    try {
+      await BleClient.connect(id, () => {
+        const c = conns.get(id); if (c) { clearInterval(c.timer); conns.delete(id); }
+        delete status[id]; updateWake(); render();
+        setTimeout(autoConnect, 1500);              // dropped: start reconnecting right away
+      }, { timeout: 10000 });
+      await BleClient.startNotifications(id, SVC, NT, dv => onPacket(id, new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)));
+      conns.set(id, { timer: null, histWant: null, since: Date.now() }); ok = true;
+      startPolling(id);
+      const h = loadHist(id); if (!h || Date.now() - (h.synced || 0) > 6 * HOUR) setTimeout(() => syncHistory(id), 5000);
+    } catch (e) {
+      try { await BleClient.disconnect(id); } catch {}
+      if (attempt === 1) { status[id] = 'Connecting… try 2'; if (id === current) render(); await new Promise(r => setTimeout(r, 1200)); }
+    }
+  }
+  delete status[id]; connecting = false;
+  if (!ok && !quiet) toast("Couldn't reach the starter — get closer and close the Ancel app.", 4500);
+  render(); return ok;
 }
 async function disconnectDev(id) {
   const c = conns.get(id); if (c) clearInterval(c.timer); conns.delete(id);
   try { await BleClient.disconnect(id); } catch {}
 }
-// keep trying saved vehicles while the app is open (current vehicle first)
+// Keep trying saved vehicles while the app is open. A quick scan first finds which starters are actually
+// in range (Android connects far more reliably to a device it has just seen), so we never sit through
+// timeouts for vehicles that aren't nearby, and the current vehicle goes first.
+let autoBusy = false, autoRuns = 0;
 async function autoConnect() {
-  if (document.visibilityState !== 'visible' || !devices.length) return;
+  if (document.visibilityState !== 'visible' || !devices.length || autoBusy || connecting || scanning) return;
+  const want = devices.map(d => d.id).filter(id => !conns.has(id));
+  if (!want.length) return;
   if (!(await ensureBle())) return;
-  const order = [current, ...devices.map(d => d.id).filter(i => i !== current)].filter(Boolean);
-  for (const id of order) if (!conns.has(id)) await connectDev(id, true);
+  autoBusy = true; autoRuns++;
+  const seen = new Set();
+  try {
+    try {
+      await BleClient.requestLEScan({ allowDuplicates: false }, res => { const id = res.device && res.device.deviceId; if (want.includes(id)) seen.add(id); });
+      await new Promise(done => { const t0 = Date.now(), iv = setInterval(() => {
+        if ((current && seen.has(current)) || seen.size === want.length || Date.now() - t0 > 6000) { clearInterval(iv); done(); } }, 250); });
+    } catch {}
+    try { await BleClient.stopLEScan(); } catch {}
+    // a starter that's already connected to the phone (or blocked from scans) may not show up: try it directly now and then
+    if (current && want.includes(current) && !seen.has(current) && autoRuns % 3 === 1) seen.add(current);
+    const order = [current, ...want].filter((v, i, a) => v && a.indexOf(v) === i && seen.has(v));
+    for (const id of order) if (!conns.has(id)) await connectDev(id, true);
+  } finally { autoBusy = false; }
 }
+// watchdog: "connected" but no readings for 30 s means the link went stale — drop it and reconnect
+setInterval(() => {
+  for (const [id, c] of conns) {
+    const last = Math.max(c.since || 0, (meta(id).last || {}).t || 0);
+    if (c.histWant == null && Date.now() - last > 30000) { disconnectDev(id).then(() => { render(); autoConnect(); }); }
+  }
+}, 10000);
 
 /* ---------- add a vehicle (scan) ---------- */
 let scanning = false, scanTimer = null;
@@ -530,6 +571,6 @@ App.addListener('resume', () => { autoConnect(); updateWake(); render(); });
 /* ---------- start ---------- */
 render();
 autoConnect();
-setInterval(autoConnect, 20000);
+setInterval(autoConnect, 10000);
 setInterval(() => { if (!conns.size) render(); updateWake(); }, 30000);
 if (Date.now() - store.get('bw_upd_checked', 0) > 12 * HOUR) setTimeout(() => checkUpdate(false), 4000);
