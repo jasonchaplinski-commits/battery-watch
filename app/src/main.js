@@ -65,11 +65,19 @@ function powerDraw(id, r, m) {
 /* ---------- starter state ---------- */
 // The starter only counts as charging when its readings are actually climbing over the last few minutes.
 // A full pack resting at 13.8 V is just sitting there (Ancel calls this "Idle"), whatever its percentage.
+// The pack refills in a couple of minutes, so look at the last minute: climbing % or voltage = charging.
+function starterCharge(id, r) {
+  const pts = (liveBuf[id] || []).filter(p => p.sv != null && r.t - p.t <= 60000 && p.t < r.t);
+  const first = pts[0];
+  if (!first || r.t - first.t < 15000 || r.starterPct >= 100) return null;
+  if (!(r.starterPct - first.sp >= 2 || r.starterVolt - first.sv >= 0.1)) return null;
+  const rate = (r.starterPct - first.sp) / (r.t - first.t);            // % per ms
+  return { eta: rate > 0 ? (100 - r.starterPct) / rate : null };
+}
+const fmtEta = ms => { const s = Math.round(ms / 1000); return s < 60 ? s + ' s' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function starterState(id, r) {
-  const pts = (liveBuf[id] || []).filter(p => p.sv != null && r.t - p.t <= 5 * 60000);
-  const first = pts[0], rising = !!first && r.t - first.t >= 60000 &&
-    (r.starterVolt - first.sv >= 0.05 || r.starterPct - first.sp >= 2);
-  if (rising && r.starterPct < 100) return '⚡ Charging up';
+  const ch = starterCharge(id, r);
+  if (ch) return '⚡ Charging' + (ch.eta && ch.eta < 20 * 60000 ? ' · full ' + fmtEta(ch.eta) : '');
   if (r.starterPct >= 90) return '● Ready';
   if (r.starterPct >= 50) return '● Idle';
   return '● Low';
@@ -201,6 +209,9 @@ function renderBattery(d, m, live) {
     $('carFill').style.height = (soc || 0) + '%'; $('carFill').style.background = col;
     $('carState').textContent = state; $('carState').style.color = col;
   }
+  const fresh = live && r && Date.now() - r.t < 60000;
+  $('packFlow').classList.toggle('on', !!(fresh && r.starterPct != null && starterCharge(d.id, r)));
+  $('carFlow').classList.toggle('on', !!(fresh && st && st.charging && r.volt >= CHARGING_V));
   document.querySelectorAll('#metricSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === metric));
   document.querySelectorAll('#rangeSeg button').forEach(b => b.classList.toggle('on', +b.dataset.r === range));
   $('chartTitle').textContent = 'Car battery';

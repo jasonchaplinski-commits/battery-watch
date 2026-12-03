@@ -115,3 +115,10 @@ input,select{font:inherit;background:var(--card2);color:var(--text);border:1px s
 .gGain{font-size:min(10vw,14vh);font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
 .gNote{font-size:17px;color:var(--text);min-height:22px;margin-bottom:10px}
 .gBar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--card2)}
+
+/* charging arrows (like Ancel's) */
+.pack{position:relative;overflow:hidden}.carBody{overflow:hidden}
+.flow{position:absolute;left:50%;top:-40%;width:34px;height:34px;margin-left:-17px;opacity:0;pointer-events:none}
+.flow svg{width:100%;height:100%;fill:none;stroke:#fff;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 4px rgba(0,0,0,.7))}
+.flow.on{animation:flow 1.3s ease-in infinite}
+@keyframes flow{0%{top:-35%;opacity:0}25%{opacity:1}75%{opacity:1}100%{top:65%;opacity:0}}
