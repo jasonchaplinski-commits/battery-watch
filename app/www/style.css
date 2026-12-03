@@ -99,3 +99,19 @@ input,select{font:inherit;background:var(--card2);color:var(--text);border:1px s
 .tabs button{flex:1;padding:9px 0 10px;font-size:12px;color:var(--muted)}
 .tabs button i{display:block;font-style:normal;font-size:20px;line-height:1.2}
 .tabs button.on{color:var(--accent)}
+
+/* glance drive screen */
+.glance{position:fixed;inset:0;z-index:60;background:#05080b;display:flex;flex-direction:column;justify-content:space-between;padding:calc(env(safe-area-inset-top) + 14px) calc(env(safe-area-inset-right) + 24px) calc(env(safe-area-inset-bottom) + 18px) calc(env(safe-area-inset-left) + 24px)}
+.gHead{display:flex;justify-content:space-between;align-items:center;gap:16px;color:var(--muted);font-size:16px}
+.gHead span:first-child{flex:1}
+.gClose{font-size:22px;color:var(--muted);padding:6px 10px;border:1px solid var(--line);border-radius:10px}
+.gMain{display:flex;align-items:center;gap:22px;flex:1;min-height:0}
+.gStripe{width:18px;align-self:stretch;margin:14px 0;border-radius:9px;background:var(--muted);transition:background .4s}
+.gMid{flex:1;min-width:0}
+.gWord{font-size:min(17vw,22vh);font-weight:800;line-height:.95;letter-spacing:.02em;transition:color .4s}
+.gVolt{font-size:min(8vw,11vh);color:var(--text);margin-top:6px;font-variant-numeric:tabular-nums}
+.gSide{text-align:right}
+.gLbl{font-size:15px;color:var(--muted)}
+.gGain{font-size:min(10vw,14vh);font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.gNote{font-size:17px;color:var(--text);min-height:22px;margin-bottom:10px}
+.gBar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--card2)}

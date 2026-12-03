@@ -180,9 +180,12 @@ function renderBattery(d, m, live) {
     let soc, col, state, dr;
     if (st.charging) {
       const rests = morningRest(histSeries(loadHist(d.id))), lr = rests[rests.length - 1];
-      soc = lr ? socFromVolt(lr.v, d.type) : null; col = 'var(--accent)';
+      soc = restedSoc(d); col = 'var(--accent)';
+      const trn = trips[d.id]; if (soc != null && trn && trn.startSoc != null) soc = Math.round(trn.startSoc + trn.gain);
       state = r.volt >= BOOST_V ? '⚡ Boost charging' : r.volt >= CHARGING_V ? '⚡ Charging' : r.volt >= RUN_V ? '● Running · fuel-saving' : '● Running · alternator resting';
-      $('carNote').textContent = 'Engine running (or charger on). Live voltage is the alternator, not the charge level, so this shows the last rested level.';
+      $('carNote').textContent = trn && trn.startSoc != null
+        ? `Driving — started at ${trn.startSoc}%, about ${trn.gain >= 0 ? '+' : ''}${Math.round(trn.gain)}% so far (estimate; confirmed after it rests).`
+        : 'Engine running (or charger on). Live voltage is the alternator, not the charge level, so this shows the last rested level.';
       $('conf').textContent = '—'; $('conf').style.color = 'var(--muted)';
     } else if ((dr = live && powerDraw(d.id, r, m))) {
       soc = socFromVolt(dr.before, d.type); col = 'var(--warn)'; state = '⚠ Power draw';
@@ -272,6 +275,7 @@ function renderGarage() {
   document.querySelectorAll('[data-open]').forEach(b => b.onclick = e => { e.stopPropagation(); select(b.dataset.open); tab = 'battery'; render(); });
   document.querySelectorAll('[data-edit]').forEach(b => b.onclick = e => { e.stopPropagation(); openEdit(b.dataset.edit); });
   $('wakeAutoIn').value = store.get('bw_wake_auto', true) ? '1' : '0';
+  $('glanceAutoIn').value = store.get('bw_glance_auto', true) ? '1' : '0';
   $('ver').textContent = 'v' + APP_VERSION;
 }
 
@@ -296,6 +300,7 @@ $('delYes').onclick = async () => {
   $('editCard').classList.add('hide'); toast('Vehicle removed'); render();
 };
 $('wakeAutoIn').onchange = () => { store.set('bw_wake_auto', $('wakeAutoIn').value === '1'); updateWake(); };
+$('glanceAutoIn').onchange = () => { store.set('bw_glance_auto', $('glanceAutoIn').value === '1'); updateGlance(); };
 
 /* ---------- Bluetooth ---------- */
 const conns = new Map();       // id -> {timer, hist...}
@@ -320,6 +325,8 @@ function onReading(id, r) {
   trackTrip(id, r, m); saveMeta(id, m);
   (liveBuf[id] = liveBuf[id] || []).push({ t: r.t, v: r.volt, sv: r.starterVolt, sp: r.starterPct });
   if (liveBuf[id].length > 400) liveBuf[id].splice(0, liveBuf[id].length - 400);
+  { const d = dev(id); if (d) { const st = batteryState(d, m); if (st && !st.charging) { calibrateGain(d, m, st); if (st.conf === 'High') { m.restSoc = { soc: st.soc, t: r.t }; saveMeta(id, m); } } } }
+  if (id === current) updateGlance();
   if (id === current || tab === 'garage') render();
 }
 function onPacket(id, raw) {
@@ -499,23 +506,88 @@ window.addEventListener('resize', () => { if (!$('fsView').classList.contains('h
 
 /* ---------- drive mode: trips + keep screen on ---------- */
 const trips = {};
+// Charge put back while driving, in % of a typical truck battery per minute in each mode. The starter can't
+// measure current, so this is an estimate; it corrects itself (gainK) each time the battery rests afterwards.
+const GAIN_RATE = { boost: 0.30, charging: 0.12, saving: 0, resting: -0.08 };
+const runMode = v => v >= BOOST_V ? 'boost' : v >= CHARGING_V ? 'charging' : v >= RUN_V ? 'saving' : 'resting';
+function restedSoc(d) {   // newest trustworthy level: this morning's 5 AM reading or a later fully rested live reading
+  const rests = morningRest(histSeries(loadHist(d.id))), lr = rests[rests.length - 1], rs = meta(d.id).restSoc;
+  if (rs && (!lr || rs.t > lr.t)) return rs.soc;
+  return lr ? socFromVolt(lr.v, d.type) : null;
+}
 function trackTrip(id, r, m) {
   let tr = trips[id];
   if (isRunning(m)) {
-    if (!tr) tr = trips[id] = { start: r.t, lastT: r.t, saving: 0, charging: 0, boost: 0, min: r.volt, max: r.volt, offSince: 0 };
+    if (!tr) { const d = dev(id); tr = trips[id] = { start: r.t, lastT: r.t, saving: 0, charging: 0, boost: 0, min: r.volt, max: r.volt, offSince: 0,
+      startSoc: d ? restedSoc(d) : null, gain: 0, pendGain: 0, lowSince: 0, glanceOff: false }; }
     const dt = Math.min(15000, r.t - tr.lastT);
+    { // estimated charge gained; charging slows down as the battery fills
+      const mode = runMode(r.volt), soc = (tr.startSoc ?? 70) + tr.gain, k = m.gainK || 1;
+      let g = GAIN_RATE[mode] * dt / 60000 * k;
+      if (g > 0) g *= Math.min(1, Math.max(0.15, (100 - soc) / 40));
+      if (mode === 'resting') tr.pendGain += g; else { tr.gain += tr.pendGain + g; tr.pendGain = 0; }
+      if (tr.startSoc != null) tr.gain = Math.min(tr.gain, 100 - tr.startSoc);
+      tr.lowSince = r.volt < 12.0 ? (tr.lowSince || r.t) : 0;
+    }
     if (r.volt >= BOOST_V) tr.boost += dt; else if (r.volt >= CHARGING_V) tr.charging += dt; else if (r.volt >= RUN_V) tr.saving += dt; else tr.pend = (tr.pend || 0) + dt;
     if (r.volt >= RUN_V && tr.pend) { tr.saving += tr.pend; tr.pend = 0; }
     tr.min = Math.min(tr.min, r.volt); tr.max = Math.max(tr.max, r.volt); tr.lastT = r.t; tr.offSince = 0;
   } else if (tr) {
     {                                  // no charging voltage for 5 min: parked, trip over
       tr.end = m.lastCharging || tr.lastT; tr.dur = tr.end - tr.start;
-      if (tr.dur > 3 * 60000) m.lastTrip = { start: tr.start, end: tr.end, dur: tr.dur, saving: tr.saving, charging: tr.charging, boost: tr.boost, min: tr.min, max: tr.max };
+      if (tr.dur > 3 * 60000) m.lastTrip = { start: tr.start, end: tr.end, dur: tr.dur, saving: tr.saving, charging: tr.charging, boost: tr.boost, min: tr.min, max: tr.max,
+        startSoc: tr.startSoc, gain: tr.gain, k: m.gainK || 1, cal: false };
       delete trips[id];
     }
   }
   updateWake();
 }
+// After a drive, the first properly rested reading shows how much the drive really added: nudge the estimate toward it.
+function calibrateGain(d, m, st) {
+  const t = m.lastTrip;
+  if (!t || t.cal || t.startSoc == null || !st || st.conf !== 'High' || !(t.gain >= 3)) return;
+  const ratio = Math.min(2.5, Math.max(0.3, (st.soc - t.startSoc) / t.gain)), k = t.k || 1;
+  m.gainK = Math.min(3, Math.max(0.3, 0.7 * k + 0.3 * k * ratio)); t.cal = true; saveMeta(d.id, m);
+}
+
+/* ---------- glance drive screen ---------- */
+const GLANCE = { boost: ['BOOST', 'var(--good)', 'Braking or coasting — charging hard'], charging: ['CHARGING', 'var(--accent)', 'Charging normally'],
+  saving: ['FUEL-SAVING', 'var(--warn)', 'Alternator turned down to save gas'], resting: ['RESTING', 'var(--warn)', 'Alternator paused — battery running the truck. Normal.'] };
+let glanceOpen = false;
+function glanceWanted() {
+  const d = dev(current); if (!d || !conns.has(d.id)) return false;
+  const m = meta(d.id), tr = trips[d.id];
+  if (glanceManual) return isRunning(m) || !!tr;
+  return store.get('bw_glance_auto', true) && isRunning(m) && !!tr && !tr.glanceOff && $('fsView').classList.contains('hide');
+}
+let glanceManual = false;
+async function updateGlance() {
+  const want = glanceWanted();
+  if (want && !glanceOpen) { glanceOpen = true; $('glance').classList.remove('hide'); try { await ScreenOrientation.lock({ orientation: 'landscape' }); } catch {} }
+  else if (!want && glanceOpen) { glanceOpen = false; glanceManual = false; $('glance').classList.add('hide'); try { await ScreenOrientation.unlock(); } catch {} setTimeout(render, 300); }
+  if (glanceOpen) renderGlance();
+}
+function renderGlance() {
+  const d = dev(current); if (!d) return;
+  const m = meta(d.id), r = m.last, tr = trips[d.id]; if (!r) return;
+  let [word, col, note] = GLANCE[runMode(r.volt)];
+  if (r.volt > 15.2) [word, col, note] = ['CHECK', 'var(--bad)', 'Voltage very high — have the charging system checked'];
+  else if (tr && tr.lowSince && r.t - tr.lowSince > 3 * 60000) [word, col, note] = ['CHECK', 'var(--bad)', `Not charging for ${Math.round((r.t - tr.lowSince) / 60000)} min — keep an eye on it`];
+  $('gWord').textContent = word; $('gWord').style.color = col; $('gStripe').style.background = col;
+  $('gVolt').textContent = r.volt.toFixed(1) + ' V'; $('gNote').textContent = note;
+  $('gVeh').textContent = d.name + ' · live';
+  if (tr) {
+    const mins = Math.round((r.t - tr.start) / 60000), g = Math.round(tr.gain);
+    $('gTrip').textContent = 'Trip ' + (mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min');
+    $('gGain').textContent = (g >= 0 ? '+' : '') + g + '%';
+    $('gNow').textContent = tr.startSoc != null ? `${tr.startSoc}% → ~${Math.round(tr.startSoc + tr.gain)}%` : 'estimate';
+    const tot = (tr.saving + tr.charging + tr.boost + (tr.pend || 0)) || 1, pc = x => (x / tot * 100) + '%';
+    $('gBar').innerHTML = `<div style="width:${pc(tr.boost)};background:var(--good)"></div><div style="width:${pc(tr.charging)};background:var(--accent)"></div><div style="width:${pc(tr.saving + (tr.pend || 0))};background:var(--warn)"></div>`;
+  } else { $('gTrip').textContent = ''; $('gGain').textContent = '—'; $('gNow').textContent = ''; $('gBar').innerHTML = ''; }
+}
+$('gClose').onclick = () => { const tr = trips[current]; if (tr) tr.glanceOff = true; glanceManual = false; updateGlance(); };
+$('glanceBtn').onclick = () => { if (!trips[current] && !isRunning(meta(current))) { toast('Opens once the engine is running'); return; } const tr = trips[current]; if (tr) tr.glanceOff = false; glanceManual = true; updateGlance(); };
+
 function tripHtml(t, title) {
   const tot = (t.saving + t.charging + t.boost) || 1, pc = x => Math.round(x / tot * 100);
   const mins = Math.round((t.dur || (t.lastT - t.start)) / 60000), dtxt = mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min';
@@ -560,6 +632,7 @@ $('updBtn').onclick = () => checkUpdate(true);
 
 /* ---------- Android back button + resume ---------- */
 App.addListener('backButton', () => {
+  if (glanceOpen) return $('gClose').onclick();
   if (!$('fsView').classList.contains('hide')) return closeFs();
   if (!$('scanSheet').classList.contains('hide')) { stopScan(); return $('scanSheet').classList.add('hide'); }
   if (!$('pickSheet').classList.contains('hide')) return $('pickSheet').classList.add('hide');
@@ -572,5 +645,5 @@ App.addListener('resume', () => { autoConnect(); updateWake(); render(); });
 render();
 autoConnect();
 setInterval(autoConnect, 10000);
-setInterval(() => { if (!conns.size) render(); updateWake(); }, 30000);
+setInterval(() => { if (!conns.size) render(); updateWake(); updateGlance(); }, 30000);
 if (Date.now() - store.get('bw_upd_checked', 0) > 12 * HOUR) setTimeout(() => checkUpdate(false), 4000);

@@ -70,6 +70,7 @@
       <canvas id="liveChart" data-h="140"></canvas>
       <div class="small">Last 15 minutes. Dashed lines: 13.3 V charging, 14.0 V boost.</div>
       <div id="tripNow"></div>
+      <div class="row"><button class="btn2" id="glanceBtn">⛶ Open drive screen</button></div>
     </div>
     <div class="small center" id="wakeNote"></div>
   </section>
@@ -115,6 +116,8 @@
       <div class="cardHead"><span>App settings</span></div>
       <label class="field"><span>Keep screen on automatically while the engine runs</span>
         <select id="wakeAutoIn"><option value="1">Yes</option><option value="0">No</option></select></label>
+      <label class="field"><span>Open the big drive screen automatically while driving</span>
+        <select id="glanceAutoIn"><option value="1">Yes</option><option value="0">No</option></select></label>
       <div class="row"><button class="btn2" id="updBtn">Check for update</button></div>
       <div class="small" id="updNote"></div>
       <div class="small">Battery Watch <span id="ver"></span> · Read-only: only asks the starters for readings. Created by Jason Chaplinski.</div>
@@ -147,6 +150,18 @@
       <div class="seg sm" id="fsRange"><button data-r="1">1d</button><button data-r="3">3d</button><button data-r="5">5d</button><button data-r="14">14d</button></div>
     </div>
     <canvas id="fsChart"></canvas>
+  </div>
+
+  <!-- Glance drive screen -->
+  <div class="glance hide" id="glance">
+    <div class="gHead"><span id="gVeh"></span><span id="gTrip"></span><button class="gClose" id="gClose" aria-label="Close">✕</button></div>
+    <div class="gMain">
+      <div class="gStripe" id="gStripe"></div>
+      <div class="gMid"><div class="gWord" id="gWord">—</div><div class="gVolt" id="gVolt"></div></div>
+      <div class="gSide"><div class="gLbl">this drive</div><div class="gGain" id="gGain">—</div><div class="gLbl" id="gNow"></div></div>
+    </div>
+    <div class="gNote" id="gNote"></div>
+    <div class="gBar" id="gBar"></div>
   </div>
 
   <div class="toast hide" id="toast"></div>
