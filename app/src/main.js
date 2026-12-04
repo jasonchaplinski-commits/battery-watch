@@ -199,9 +199,13 @@ function renderBattery(d, m, live) {
   if (!r) { ['carPct', 'carVolt', 'conf', 'temp', 'ancelPct'].forEach(k => $(k).textContent = '—'); setNote('Connecting to the starter…'); }
   else if (!live && Date.now() - r.t > 2 * 60000) {
     $('carVolt').textContent = r.volt.toFixed(2) + ' V'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtF(r.tempC);
-    $('carPct').textContent = '—'; $('carPctWrap').style.color = 'var(--muted)';
-    $('carFill').style.height = '0'; $('carState').textContent = '○ Not connected'; $('carState').style.color = 'var(--muted)';
-    $('conf').textContent = '—'; $('conf').style.color = 'var(--muted)';
+    // keep showing the last % (like Ancel), dimmed, so it's clear it isn't live
+    const ls = m.lastShown;
+    $('carPct').textContent = ls ? ls.soc : '—'; $('carPctWrap').style.color = 'var(--muted)';
+    $('carFill').style.height = ls ? ls.soc + '%' : '0'; $('carFill').style.background = ls ? ls.hex : '';
+    $('carFill').style.opacity = '0.45';
+    $('carState').textContent = '○ Last seen ' + ago(r.t); $('carState').style.color = 'var(--muted)';
+    $('conf').textContent = ls ? ls.conf : '—'; $('conf').style.color = 'var(--muted)';
     setNote(`Reconnecting… numbers from ${ago(r.t)}`, "Stay near the truck and close the Ancel app if it's open.");
   }
   else {
@@ -227,7 +231,11 @@ function renderBattery(d, m, live) {
       $('conf').textContent = st.conf; $('conf').style.color = { High: 'var(--good)', Medium: 'var(--warn)', Low: 'var(--bad)' }[st.conf];
     }
     $('carPct').textContent = soc == null ? '—' : soc; $('carPctWrap').style.color = col;
-    $('carFill').style.height = (soc || 0) + '%'; $('carFill').style.background = col;
+    $('carFill').style.height = (soc || 0) + '%'; $('carFill').style.background = col; $('carFill').style.opacity = '';
+    if (soc != null) {
+      const conf = $('conf').textContent, hx = band(soc).hex;
+      if (!m.lastShown || m.lastShown.soc !== soc || m.lastShown.conf !== conf) { m.lastShown = { soc, conf, hex: hx }; saveMeta(d.id, m); }
+    }
     $('carState').textContent = state; $('carState').style.color = col;
   }
   const fresh = live && r && Date.now() - r.t < 60000;
