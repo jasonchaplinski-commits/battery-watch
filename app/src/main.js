@@ -84,6 +84,12 @@ function starterState(id, r) {
 }
 
 /* ---------- battery state ---------- */
+// Charge bands. Smart-charging vehicles (like the Frontier) deliberately sit around 70–80%,
+// so 60–79% is normal, not "low".
+const band = soc => soc >= 80 ? { label: '✓ Healthy', short: 'Healthy', col: 'var(--good)', hex: '#3ddc84', pill: 'p-good' }
+  : soc >= 60 ? { label: '✓ Normal', short: 'Normal', col: 'var(--good)', hex: '#3ddc84', pill: 'p-good' }
+  : soc >= 45 ? { label: '! Getting low', short: 'Getting low', col: 'var(--warn)', hex: '#ffb020', pill: 'p-warn' }
+  : { label: '! Low — charge it', short: 'Low', col: 'var(--bad)', hex: '#ff5a5f', pill: 'p-bad' };
 function batteryState(d, m) {
   const r = m.last; if (!r) return null;
   if (r.volt >= RUN_V || isRunning(m)) return { charging: true };
@@ -200,9 +206,11 @@ function renderBattery(d, m, live) {
       $('carNote').textContent = `Something is drawing power right now — voltage fell ${dr.drop.toFixed(2)} V in the last ${Math.max(1, Math.round((r.t - dr.since) / 60000))} min (door open, lights, truck waking up, or the starter refilling itself). Showing the level from before the drop; it reads right again once things go quiet.`;
       $('conf').textContent = 'Low'; $('conf').style.color = 'var(--bad)';
     } else {
-      soc = st.soc; col = soc >= 75 ? 'var(--good)' : soc >= 50 ? 'var(--warn)' : 'var(--bad)';
-      state = (soc >= 75 ? '✓ Healthy' : soc >= 50 ? '! Getting low' : '! Low — charge it') + (st.conf === 'High' ? ' · rested' : '');
-      $('carNote').textContent = st.note;
+      soc = st.soc; const b = band(soc); col = b.col;
+      state = b.label + (st.conf === 'High' ? ' · rested' : '');
+      $('carNote').textContent = soc >= 60 && soc < 80 && st.conf === 'High'
+        ? 'Normal range — smart charging keeps the battery around 70–80% on purpose. An overnight charger top-up about once a month helps it last.'
+        : st.note;
       $('conf').textContent = st.conf; $('conf').style.color = { High: 'var(--good)', Medium: 'var(--warn)', Low: 'var(--bad)' }[st.conf];
     }
     $('carPct').textContent = soc == null ? '—' : soc; $('carPctWrap').style.color = col;
@@ -259,7 +267,7 @@ function renderHistory(d, m) {
     const Y = v => T + (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo) * (h - T - B);
     [12.0, 12.4, 12.8].forEach(v => { x.strokeStyle = '#25313b'; x.beginPath(); x.moveTo(L, Y(v)); x.lineTo(w, Y(v)); x.stroke(); x.fillStyle = '#8a9aa6'; x.fillText(v.toFixed(1) + 'V', 2, Y(v) + 4); });
     rests.forEach((r, i) => {
-      const soc = socFromVolt(r.v, d.type); x.fillStyle = soc >= 75 ? '#3ddc84' : soc >= 50 ? '#ffb020' : '#ff5a5f';
+      const soc = socFromVolt(r.v, d.type); x.fillStyle = band(soc).hex;
       x.fillRect(L + i * bw + 3, Y(r.v), bw - 6, h - B - Y(r.v));
       if (rests.length <= 8 || i % 2 === 0) { x.fillStyle = '#8a9aa6'; x.fillText(new Date(r.t).getDate(), L + i * bw + bw / 2 - 5, h - 5); }
     });
@@ -275,7 +283,7 @@ function renderGarage() {
   $('garageList').innerHTML = devices.length ? devices.map(d => {
     const m = meta(d.id), r = m.last, st = r && batteryState(d, m), live = conns.has(d.id);
     let big = '—', p = ['No reading yet', ''];
-    if (r) { if (st.charging) { big = 'Charging'; p = ['Running', 'p-info']; } else { big = st.soc + '%'; p = st.soc >= 75 ? ['Healthy', 'p-good'] : st.soc >= 50 ? ['Getting low', 'p-warn'] : ['Low', 'p-bad']; } }
+    if (r) { if (st.charging) { big = 'Charging'; p = ['Running', 'p-info']; } else { big = st.soc + '%'; { const b = band(st.soc); p = [b.short, b.pill]; } } }
     const gr = histSeries(loadHist(d.id)).length ? grade(d, histSeries(loadHist(d.id)), m) : null;
     return `<div class="card gcard" data-id="${d.id}">
       <div class="gtop"><b>${esc(d.name)} <span class="small">${esc(d.model || '')}</span></b><span class="pill ${p[1]}" style="font-size:12px;padding:4px 10px">${p[0]}</span></div>
