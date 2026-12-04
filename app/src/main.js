@@ -215,7 +215,7 @@ function renderBattery(d, m, live) {
       const rests = morningRest(histSeries(loadHist(d.id))), lr = rests[rests.length - 1];
       soc = restedSoc(d); col = 'var(--accent)';
       const trn = trips[d.id]; if (soc != null && trn && trn.startSoc != null) soc = Math.round(trn.startSoc + trn.gain);
-      state = r.volt >= BOOST_V ? '⚡ Boost charging' : r.volt >= CHARGING_V ? '⚡ Charging' : r.volt >= RUN_V ? '● Running · fuel-saving' : '● Running · alternator resting';
+      state = r.volt >= BOOST_V ? '⚡ Fast charging' : r.volt >= CHARGING_V ? '⚡ Charging' : r.volt >= RUN_V ? '● Running · fuel-saving' : '● Running · alternator resting';
       if (trn && trn.startSoc != null) setNote(`Driving — about ${trn.gain >= 0 ? '+' : ''}${Math.round(trn.gain)}% so far`, `Started at ${trn.startSoc}%. This is an estimate from how long the alternator has spent charging; the real number is confirmed after the truck rests.`);
       else setNote('Engine running — showing last rested level', 'Live voltage is the alternator, not the charge level, so the % shown is the last time the battery was rested.');
       $('conf').textContent = '—'; $('conf').style.color = 'var(--muted)';
@@ -258,7 +258,7 @@ function renderDrive(d, m, live) {
   else {
     $('driveVolt').innerHTML = r.volt.toFixed(2) + '<span style="font-size:30px"> V</span>';
     if (!running) { pill($('modePill'), 'Engine off', ''); $('modeNote').textContent = 'Start the engine to see the charging system live.'; }
-    else if (r.volt >= BOOST_V) { pill($('modePill'), 'Boost charging', 'p-good'); $('modeNote').textContent = 'Alternator is pushing full charge into the battery.'; }
+    else if (r.volt >= BOOST_V) { pill($('modePill'), 'Fast charging', 'p-good'); $('modeNote').textContent = 'Alternator is pushing full charge into the battery.'; }
     else if (r.volt >= CHARGING_V) { pill($('modePill'), 'Charging', 'p-info'); $('modeNote').textContent = 'Battery is charging at a moderate rate.'; }
     else if (r.volt < 12.6) { pill($('modePill'), 'Running on battery', 'p-warn'); $('modeNote').textContent = 'Smart charging paused the alternator, so the battery is powering the truck for a bit. Normal — it switches back to charging on its own, usually within a few minutes.'; }
     else { pill($('modePill'), 'Fuel-saving mode', 'p-warn'); $('modeNote').textContent = 'Smart charging turned the alternator down to save fuel — the battery is barely charging. Normal while cruising.'; }
@@ -724,7 +724,7 @@ $('fAgain').onclick = () => { forceView('fsReady'); renderForce(); };
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => $('fHold').addEventListener(ev, () => { if (holdTimer) cancelHold(); }));
 
 /* ---------- glance drive screen ---------- */
-const GLANCE = { boost: ['BOOST', 'var(--good)', 'Braking or coasting — charging hard'], charging: ['CHARGING', 'var(--accent)', 'Charging normally'],
+const GLANCE = { boost: ['FAST CHARGE', 'var(--good)', 'Braking or coasting — alternator charging the truck battery hard'], charging: ['CHARGING', 'var(--accent)', 'Charging normally'],
   saving: ['FUEL-SAVING', 'var(--warn)', 'Alternator turned down to save gas'], resting: ['RESTING', 'var(--warn)', 'Alternator paused — battery running the truck. Normal.'] };
 let glanceOpen = false;
 function glanceWanted() {
@@ -772,7 +772,7 @@ function tripHtml(t, title) {
   return `<div class="small">${esc(title)} · ${dtxt}</div>
     <div style="display:flex;height:10px;border-radius:6px;overflow:hidden;margin:8px 0 6px;background:var(--card2)">
       <div style="width:${pc(t.saving)}%;background:var(--warn)"></div><div style="width:${pc(t.charging)}%;background:var(--accent)"></div><div style="width:${pc(t.boost)}%;background:var(--good)"></div></div>
-    <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)"><span>Fuel-saving ${pc(t.saving)}%</span><span>Charging ${pc(t.charging)}%</span><span>Boost ${pc(t.boost)}%</span></div>
+    <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)"><span>Fuel-saving ${pc(t.saving)}%</span><span>Charging ${pc(t.charging)}%</span><span>Fast ${pc(t.boost)}%</span></div>
     <div class="small" style="margin-top:6px">Voltage ${t.min.toFixed(2)}–${t.max.toFixed(2)} V</div>`;
 }
 let wakeManual = store.get('bw_wake_manual', false), awake = false, parkedAt = 0;
