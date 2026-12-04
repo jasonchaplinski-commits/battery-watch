@@ -44,6 +44,8 @@
       <div class="tile"><div class="lbl">Starter voltage</div><div class="val volt" id="stVolt">—</div></div>
       <div class="tile"><div class="lbl">Under hood</div><div class="val temp" id="temp">—</div></div>
     </div>
+    <div class="row"><button class="btn2 forceBtn" id="forceBtn">⚡ Force Start</button>
+    </div>
     <div class="ancel">Ancel's estimate <b id="ancelPct">—</b></div>
 
     <div class="card">
@@ -150,6 +152,29 @@
       <div class="seg sm" id="fsRange"><button data-r="1">1d</button><button data-r="3">3d</button><button data-r="5">5d</button><button data-r="14">14d</button></div>
     </div>
     <canvas id="fsChart"></canvas>
+  </div>
+
+  <!-- Force Start -->
+  <div class="force hide" id="force">
+    <div class="fHead"><button class="link" id="fClose">‹ Back</button><b>Force Start</b><span></span></div>
+    <div id="fsReady" class="fBody">
+      <p class="fWarn">Use this when the battery is too weak to start the truck. After you Force Start, start the engine right away — you have about 10 seconds. If it still won't start, wait for the pack to refill and try again.</p>
+      <div class="fPackRow">
+        <div class="pack"><div class="packFill" id="fPack"></div><div class="flow" id="fFlow"><svg viewBox="0 0 24 24"><path d="M12 3v15m0 0-6.5-6.5M12 18l6.5-6.5"/></svg></div></div>
+        <div><div class="fState" id="fState">—</div><div class="heroPct" style="color:var(--accent)"><span id="fPct">—</span><small>%</small></div><div class="heroLbl">Starter</div></div>
+      </div>
+      <button class="fHold" id="fHold"><span class="fHoldFill" id="fHoldFill"></span><span class="fHoldTxt" id="fHoldTxt">Hold to Force Start</span></button>
+      <p class="fTip">Hold the button for about 2 seconds — a quick tap won't trigger it.</p>
+    </div>
+    <div id="fsGo" class="fBody hide">
+      <p class="fNow">Start the engine now</p>
+      <div class="fCount" id="fCount">10s</div>
+    </div>
+    <div id="fsDone" class="fBody hide">
+      <p class="fNow" style="color:var(--text)">Did it start?</p>
+      <p class="fTip">If not, give the pack a minute to refill (it shows the countdown), then try again.</p>
+      <div class="row" style="justify-content:center;gap:12px"><button class="btn2" id="fAgain">Try again</button><button class="btn2" id="fDone">It started</button></div>
+    </div>
   </div>
 
   <!-- Glance drive screen -->

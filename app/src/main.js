@@ -5,7 +5,7 @@ import { KeepAwake } from '@capacitor-community/keep-awake';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { Browser } from '@capacitor/browser';
 import { App } from '@capacitor/app';
-import { SVC, WR, NT, REQ_REALTIME, REQ_HISTORY, decodePacket, parseRealtime, parseHistory } from './protocol.js';
+import { SVC, WR, NT, REQ_REALTIME, REQ_HISTORY, REQ_FORCE_PREP, REQ_FORCE_GO, decodePacket, parseRealtime, parseHistory } from './protocol.js';
 import { socFromVolt, CHARGING_V, BOOST_V, SURFACE_V, RUN_V, MIN2, HOUR, DAY, fmtF,
          histSeries, findStarts, morningRest, overnightDrain, grade } from './battery.js';
 
@@ -67,6 +67,7 @@ function powerDraw(id, r, m) {
 // A full pack resting at 13.8 V is just sitting there (Ancel calls this "Idle"), whatever its percentage.
 // The pack refills in a couple of minutes, so look at the last minute: climbing % or voltage = charging.
 function starterCharge(id, r) {
+  if (r.starterMode != null) return r.starterMode === 2 ? { eta: r.fullIn ? r.fullIn * 1000 : null } : null;   // the starter says so itself
   const pts = (liveBuf[id] || []).filter(p => p.sv != null && r.t - p.t <= 60000 && p.t < r.t);
   const first = pts[0];
   if (!first || r.t - first.t < 15000 || r.starterPct >= 100) return null;
@@ -76,6 +77,7 @@ function starterCharge(id, r) {
 }
 const fmtEta = ms => { const s = Math.round(ms / 1000); return s < 60 ? s + ' s' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function starterState(id, r) {
+  if (r.forced || r.starterMode === 1) return '⚡ Force Start on';
   const ch = starterCharge(id, r);
   if (ch) return '⚡ Charging' + (ch.eta && ch.eta < 20 * 60000 ? ' · full ' + fmtEta(ch.eta) : '');
   if (r.starterPct >= 90) return '● Ready';
@@ -354,7 +356,7 @@ function onReading(id, r) {
   (liveBuf[id] = liveBuf[id] || []).push({ t: r.t, v: r.volt, sv: r.starterVolt, sp: r.starterPct });
   if (liveBuf[id].length > 400) liveBuf[id].splice(0, liveBuf[id].length - 400);
   { const d = dev(id); if (d) { const st = batteryState(d, m); if (st && !st.charging) { calibrateGain(d, m, st); if (st.conf === 'High') { m.restSoc = { soc: st.soc, t: r.t }; saveMeta(id, m); } } } }
-  if (id === current) updateGlance();
+  if (id === current) { updateGlance(); renderForce(); }
   if (id === current || tab === 'garage') render();
 }
 function onPacket(id, raw) {
@@ -369,6 +371,7 @@ function onPacket(id, raw) {
     if (c.histWant && c.histLen >= c.histWant) finishHistory(id);
     return;
   }
+  if (p[0] === 0xd1 && p[1] === 0x55 && p[2] === 0x0f) { if (c.forceAck) { c.forceAck(); c.forceAck = null; } return; }
   const r = parseRealtime(p); if (r) onReading(id, r);
 }
 function finishHistory(id) {
@@ -578,6 +581,67 @@ function calibrateGain(d, m, st) {
   m.gainK = Math.min(3, Math.max(0.3, 0.7 * k + 0.3 * k * ratio)); t.cal = true; saveMeta(d.id, m);
 }
 
+/* ---------- Force Start ---------- */
+// Same two commands Ancel's app sends: "get ready" when the screen opens, then Force Start on a deliberate hold.
+const FORCE_WINDOW = 10;           // seconds to crank after Force Start (Ancel shows the same countdown)
+let forceOpen = false, forceTimer = null, holdTimer = null, holdT0 = 0;
+async function sendForce(id, cmd) {
+  const c = conns.get(id); if (!c) throw new Error('not connected');
+  const ack = new Promise((res, rej) => { c.forceAck = res; setTimeout(() => rej(new Error('no answer')), 3000); });
+  await BleClient.write(id, SVC, WR, toDV(cmd));
+  await ack;
+}
+function forceView(which) { ['fsReady', 'fsGo', 'fsDone'].forEach(k => $(k).classList.toggle('hide', k !== which)); }
+async function openForce() {
+  const d = dev(current);
+  if (!d || !conns.has(d.id)) { toast('Connect to the starter first'); return; }
+  forceOpen = true; forceView('fsReady'); $('force').classList.remove('hide'); renderForce();
+  try { await sendForce(d.id, REQ_FORCE_PREP); } catch { /* still usable: the button works without the top-up */ }
+}
+function closeForce() {
+  forceOpen = false; clearInterval(forceTimer); forceTimer = null; cancelHold();
+  $('force').classList.add('hide'); render();
+}
+function renderForce() {
+  if (!forceOpen) return;
+  const d = dev(current), r = d && meta(d.id).last;
+  if (!r || r.starterPct == null) return;
+  $('fPct').textContent = r.starterPct; $('fPack').style.height = r.starterPct + '%';
+  const ch = r.starterMode === 2;
+  $('fFlow').classList.toggle('on', ch);
+  $('fState').textContent = ch ? '⚡ Topping up' + (r.fullIn ? ' · full in ' + fmtEta(r.fullIn * 1000) : '') : r.starterPct >= 100 ? '● Full — ready' : '● Ready';
+  $('fState').style.color = ch ? 'var(--good)' : 'var(--muted)';
+}
+function cancelHold() { clearInterval(holdTimer); holdTimer = null; $('fHoldFill').style.width = '0'; $('fHoldTxt').textContent = 'Hold to Force Start'; }
+function startHold(e) {
+  e.preventDefault(); if (holdTimer) return;
+  holdT0 = Date.now();
+  holdTimer = setInterval(() => {
+    const f = Math.min(1, (Date.now() - holdT0) / 1500);
+    $('fHoldFill').style.width = (f * 100) + '%'; $('fHoldTxt').textContent = f < 1 ? 'Keep holding…' : 'Sending…';
+    if (f >= 1) { clearInterval(holdTimer); holdTimer = null; goForce(); }
+  }, 30);
+}
+async function goForce() {
+  const d = dev(current);
+  try { await sendForce(d.id, REQ_FORCE_GO); }
+  catch { cancelHold(); toast("The starter didn't answer — stay close and try again", 4500); return; }
+  cancelHold(); forceView('fsGo');
+  let left = FORCE_WINDOW; $('fCount').textContent = left + 's';
+  try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch {}
+  clearInterval(forceTimer);
+  forceTimer = setInterval(() => {
+    left--; $('fCount').textContent = Math.max(0, left) + 's';
+    if (left <= 0) { clearInterval(forceTimer); forceTimer = null; forceView('fsDone'); }
+  }, 1000);
+}
+$('forceBtn').onclick = openForce;
+$('fClose').onclick = closeForce;
+$('fDone').onclick = closeForce;
+$('fAgain').onclick = () => { forceView('fsReady'); renderForce(); };
+['pointerdown'].forEach(ev => $('fHold').addEventListener(ev, startHold));
+['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => $('fHold').addEventListener(ev, () => { if (holdTimer) cancelHold(); }));
+
 /* ---------- glance drive screen ---------- */
 const GLANCE = { boost: ['BOOST', 'var(--good)', 'Braking or coasting — charging hard'], charging: ['CHARGING', 'var(--accent)', 'Charging normally'],
   saving: ['FUEL-SAVING', 'var(--warn)', 'Alternator turned down to save gas'], resting: ['RESTING', 'var(--warn)', 'Alternator paused — battery running the truck. Normal.'] };
@@ -586,7 +650,7 @@ function glanceWanted() {
   const d = dev(current); if (!d || !conns.has(d.id)) return false;
   const m = meta(d.id), tr = trips[d.id];
   if (glanceManual) return isRunning(m) || !!tr;
-  return store.get('bw_glance_auto', true) && isRunning(m) && !!tr && !tr.glanceOff && $('fsView').classList.contains('hide');
+  return store.get('bw_glance_auto', true) && isRunning(m) && !!tr && !tr.glanceOff && $('fsView').classList.contains('hide') && !forceOpen;
 }
 let glanceManual = false;
 async function updateGlance() {
@@ -660,6 +724,7 @@ $('updBtn').onclick = () => checkUpdate(true);
 
 /* ---------- Android back button + resume ---------- */
 App.addListener('backButton', () => {
+  if (forceOpen) return closeForce();
   if (glanceOpen) return $('gClose').onclick();
   if (!$('fsView').classList.contains('hide')) return closeFs();
   if (!$('scanSheet').classList.contains('hide')) { stopScan(); return $('scanSheet').classList.add('hide'); }

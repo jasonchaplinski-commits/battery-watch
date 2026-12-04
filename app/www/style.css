@@ -133,3 +133,20 @@ input,select{font:inherit;background:var(--card2);color:var(--text);border:1px s
   }
   .fsHead #fsTitle{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
+
+/* Force Start */
+.forceBtn{width:100%;margin-top:4px;color:var(--warn);border-color:rgba(255,176,32,.45)}
+.force{position:fixed;inset:0;z-index:55;background:var(--bg);display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top) + 10px) 18px calc(env(safe-area-inset-bottom) + 18px)}
+.fHead{display:flex;justify-content:space-between;align-items:center;font-size:17px;margin-bottom:6px}
+.fHead span{width:60px}
+.fBody{flex:1;display:flex;flex-direction:column;justify-content:center;gap:22px}
+.fWarn{color:#ffd23f;font-size:17px;font-weight:600;line-height:1.4;margin:0}
+.fPackRow{display:flex;align-items:center;justify-content:center;gap:24px;background:var(--card);border-radius:16px;padding:18px}
+.fPackRow .pack{margin:0}
+.fState{font-size:15px;margin-bottom:2px}
+.fHold{position:relative;overflow:hidden;height:64px;border-radius:14px;border:0;background:#1f2a33;color:#0b1116;font-size:19px;font-weight:700;touch-action:none;user-select:none;-webkit-user-select:none}
+.fHoldFill{position:absolute;left:0;top:0;bottom:0;width:0;background:linear-gradient(90deg,#22d3ee,#34d399)}
+.fHoldTxt{position:relative;color:var(--text)}
+.fTip{color:var(--muted);font-size:14px;text-align:center;margin:0}
+.fNow{color:#ffd23f;font-size:26px;font-weight:700;text-align:center;margin:0}
+.fCount{color:#ffd23f;font-size:96px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums}

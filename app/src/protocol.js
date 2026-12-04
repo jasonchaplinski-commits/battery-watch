@@ -75,6 +75,12 @@ export const NT  = '0000fff4-0000-1000-8000-00805f9b34fb';
 const req = b3 => { const a = new Uint8Array(16); a[0] = 0xd1; a[1] = 0x55; a.set(b3, 2); return AES.encrypt(KEY, a); };
 export const REQ_REALTIME = req([0x07]);
 export const REQ_HISTORY  = req([0x05, 0, 0, 0, 1]);      // d15505 byte 6 = 01: full stored history
+// Force Start, as sent by Ancel's own app (captured from its Bluetooth traffic):
+//  0f 03 = "get ready": the starter tops its pack up to 100% (sent when Ancel's Forced Start page opens)
+//  0f 01 = Force Start: the starter connects its pack to the car battery for a short window so the engine can crank
+// The starter acknowledges both with d1 55 0f 01.
+export const REQ_FORCE_PREP = req([0x0f, 0x03]);
+export const REQ_FORCE_GO   = req([0x0f, 0x01]);
 
 export function decodePacket(bytes) {
   const out = new Uint8Array(bytes.length - bytes.length % 16);
@@ -84,8 +90,13 @@ export function decodePacket(bytes) {
 export function parseRealtime(p) {
   if (p[0] !== 0xd1 || p[1] !== 0x55 || p[2] !== 0x07 || p[3] === 0xff) return null;
   const u16 = i => (p[i] << 8) | p[i + 1];
-  const r = { ancelPct: p[6], volt: u16(7) / 100, state: p[5] };
-  if (p.length >= 32) { r.tempC = u16(9); r.starterPct = u16(11); r.starterVolt = u16(13) / 100; }
+  const r = { ancelPct: p[6], volt: u16(7) / 100, state: p[5], forced: p[5] === 2 };
+  if (p.length >= 32) {
+    r.tempC = u16(9);
+    // byte 11 = starter mode (0 idle, 1 output on after Force Start, 2 charging), byte 12 = starter %
+    r.starterMode = p[11]; r.starterPct = p[12]; r.starterVolt = u16(13) / 100;
+    r.fullIn = p[11] === 2 ? p[4] : null;          // seconds until the pack is full (Ancel's "Full of Time")
+  }
   else r.tempC = (p[3] === 1 ? -1 : 1) * p[4];
   return r;
 }
