@@ -83,6 +83,17 @@ function starterState(id, r) {
   return '● Low';
 }
 
+/* ---------- expandable note under the batteries ---------- */
+let noteOpen = false, noteKey = '';
+function setNote(short, detail) {
+  const key = short + '|' + (detail ? 1 : 0);
+  if (key !== noteKey) { noteKey = key; noteOpen = false; }
+  const el = $('carNote');
+  el.classList.toggle('tap', !!detail);
+  el.innerHTML = esc(short) + (detail ? (noteOpen ? `<div class="noteMore">${esc(detail)}</div><span class="noteTog">Show less ▴</span>` : ' <span class="noteTog">ⓘ More</span>') : '');
+}
+$('carNote').onclick = () => { if ($('carNote').classList.contains('tap')) { noteOpen = !noteOpen; render(); } };
+
 /* ---------- battery state ---------- */
 // Charge bands. Smart-charging vehicles (like the Frontier) deliberately sit around 70–80%,
 // so 60–79% is normal, not "low".
@@ -174,20 +185,20 @@ function render() {
 }
 
 function renderBattery(d, m, live) {
-  if (!d) { $('carNote').textContent = 'Go to Garage → Add a vehicle.'; return; }
+  if (!d) { setNote('Go to Garage → Add a vehicle.'); return; }
   const r = m.last, st = r && batteryState(d, m);
   if (r && r.starterPct != null) {
     $('starterPct').textContent = r.starterPct; $('packFill').style.height = r.starterPct + '%';
     $('starterState').textContent = (!live && Date.now() - r.t > 2 * 60000) ? '○ Last seen ' + ago(r.t) : starterState(d.id, r);
     $('stVolt').textContent = r.starterVolt.toFixed(2) + ' V';
   } else { $('starterPct').textContent = '—'; $('packFill').style.height = '0'; $('starterState').textContent = '—'; $('stVolt').textContent = '—'; }
-  if (!r) { ['carPct', 'carVolt', 'conf', 'temp', 'ancelPct'].forEach(k => $(k).textContent = '—'); $('carNote').textContent = 'Connecting to the starter…'; }
+  if (!r) { ['carPct', 'carVolt', 'conf', 'temp', 'ancelPct'].forEach(k => $(k).textContent = '—'); setNote('Connecting to the starter…'); }
   else if (!live && Date.now() - r.t > 2 * 60000) {
     $('carVolt').textContent = r.volt.toFixed(2) + ' V'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtF(r.tempC);
     $('carPct').textContent = '—'; $('carPctWrap').style.color = 'var(--muted)';
     $('carFill').style.height = '0'; $('carState').textContent = '○ Not connected'; $('carState').style.color = 'var(--muted)';
     $('conf').textContent = '—'; $('conf').style.color = 'var(--muted)';
-    $('carNote').textContent = `Reconnecting… These numbers are from ${ago(r.t)}. Stay near the truck and close the Ancel app if it's open.`;
+    setNote(`Reconnecting… numbers from ${ago(r.t)}`, "Stay near the truck and close the Ancel app if it's open.");
   }
   else {
     $('carVolt').textContent = r.volt.toFixed(2) + ' V'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtF(r.tempC);
@@ -197,20 +208,18 @@ function renderBattery(d, m, live) {
       soc = restedSoc(d); col = 'var(--accent)';
       const trn = trips[d.id]; if (soc != null && trn && trn.startSoc != null) soc = Math.round(trn.startSoc + trn.gain);
       state = r.volt >= BOOST_V ? '⚡ Boost charging' : r.volt >= CHARGING_V ? '⚡ Charging' : r.volt >= RUN_V ? '● Running · fuel-saving' : '● Running · alternator resting';
-      $('carNote').textContent = trn && trn.startSoc != null
-        ? `Driving — started at ${trn.startSoc}%, about ${trn.gain >= 0 ? '+' : ''}${Math.round(trn.gain)}% so far (estimate; confirmed after it rests).`
-        : 'Engine running (or charger on). Live voltage is the alternator, not the charge level, so this shows the last rested level.';
+      if (trn && trn.startSoc != null) setNote(`Driving — about ${trn.gain >= 0 ? '+' : ''}${Math.round(trn.gain)}% so far`, `Started at ${trn.startSoc}%. This is an estimate from how long the alternator has spent charging; the real number is confirmed after the truck rests.`);
+      else setNote('Engine running — showing last rested level', 'Live voltage is the alternator, not the charge level, so the % shown is the last time the battery was rested.');
       $('conf').textContent = '—'; $('conf').style.color = 'var(--muted)';
     } else if ((dr = live && powerDraw(d.id, r, m))) {
       soc = socFromVolt(dr.before, d.type); col = 'var(--warn)'; state = '⚠ Power draw';
-      $('carNote').textContent = `Something is drawing power right now — voltage fell ${dr.drop.toFixed(2)} V in the last ${Math.max(1, Math.round((r.t - dr.since) / 60000))} min (door open, lights, truck waking up, or the starter refilling itself). Showing the level from before the drop; it reads right again once things go quiet.`;
+      setNote('Something is drawing power', `Voltage fell ${dr.drop.toFixed(2)} V in the last ${Math.max(1, Math.round((r.t - dr.since) / 60000))} min — door open, lights, truck waking up, or the starter refilling itself. Showing the level from before the drop; it reads right again once things go quiet.`);
       $('conf').textContent = 'Low'; $('conf').style.color = 'var(--bad)';
     } else {
       soc = st.soc; const b = band(soc); col = b.col;
       state = b.label + (st.conf === 'High' ? ' · rested' : '');
-      $('carNote').textContent = soc >= 60 && soc < 80 && st.conf === 'High'
-        ? 'Normal range — smart charging keeps the battery around 70–80% on purpose. An overnight charger top-up about once a month helps it last.'
-        : st.note;
+      if (soc >= 60 && soc < 80 && st.conf === 'High') setNote('Normal range', 'Smart charging keeps the battery around 70–80% on purpose. An overnight charger top-up about once a month helps it last.');
+      else setNote(st.note);
       $('conf').textContent = st.conf; $('conf').style.color = { High: 'var(--good)', Medium: 'var(--warn)', Low: 'var(--bad)' }[st.conf];
     }
     $('carPct').textContent = soc == null ? '—' : soc; $('carPctWrap').style.color = col;

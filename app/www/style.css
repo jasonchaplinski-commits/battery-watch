@@ -122,3 +122,6 @@ input,select{font:inherit;background:var(--card2);color:var(--text);border:1px s
 .flow svg{width:100%;height:100%;fill:none;stroke:#fff;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 4px rgba(0,0,0,.7))}
 .flow.on{animation:flow 1.3s ease-in infinite}
 @keyframes flow{0%{top:-35%;opacity:0}25%{opacity:1}75%{opacity:1}100%{top:65%;opacity:0}}
+.note.tap{cursor:pointer}
+.noteTog{color:var(--accent);white-space:nowrap}
+.noteMore{margin:6px 0 4px;line-height:1.45}
