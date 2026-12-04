@@ -50,12 +50,15 @@ const RUN_LATCH = 5 * 60000;
 const isRunning = m => !!(m && m.lastCharging && m.last && m.last.t - m.lastCharging < RUN_LATCH && Date.now() - m.last.t < 60000);
 // A single blip over 13 V (the starter switching modes, a module waking up) isn't the engine:
 // charging voltage has to hold for 30 s before we call it running. Once running, any charging reading counts.
-const SUSTAIN = 30000;
+// Nissan's smart charging flips between boost and resting every 10–30 s, so "sustained" means at least
+// 4 charging readings (~20 s of charging at 5 s polling) within the last 2 minutes — not 30 s in a row.
 const chgSince = {};
+const chargingCount = (id, now) => (liveBuf[id] || []).filter(p => now - p.t <= 120000 && p.v >= RUN_V).length;
 // Parked and the voltage has fallen noticeably in the last 15 min = something is drawing power right now.
 const DRAW_DROP = 0.15;
 function powerDraw(id, r, m) {
   if (m.lastCharging && r.t - m.lastCharging < 30 * 60000) return null;   // just parked: that's surface charge fading, not a load
+  if (chargingCount(id, r.t) >= 1) return null;                              // charging voltage in the last 2 min: engine/charger, not a load
   const pts = (liveBuf[id] || []).filter(p => r.t - p.t <= 15 * 60000 && p.v < RUN_V);
   if (pts.length < 3) return null;
   const top = pts.reduce((a, p) => p.v > a.v ? p : a);
@@ -346,10 +349,7 @@ async function ensureBle() {
 
 function onReading(id, r) {
   const m = meta(id); r.t = Date.now(); m.last = r;
-  if (r.volt >= RUN_V) {
-    if (!chgSince[id]) chgSince[id] = r.t;
-    if (isRunning(m) || r.t - chgSince[id] >= SUSTAIN) m.lastCharging = r.t;
-  } else chgSince[id] = 0;
+  if (r.volt >= RUN_V && (isRunning(m) || chargingCount(id, r.t) >= 3)) m.lastCharging = r.t;   // this reading makes 4
   if (r.tempC != null && (m.maxTemp == null || r.tempC > m.maxTemp)) m.maxTemp = r.tempC;
   trackTrip(id, r, m); saveMeta(id, m);
   (liveBuf[id] = liveBuf[id] || []).push({ t: r.t, v: r.volt, sv: r.starterVolt, sp: r.starterPct });
