@@ -156,3 +156,14 @@ input,select{font:inherit;background:var(--card2);color:var(--text);border:1px s
 .grid3 .val{font-size:22px}
 #crankList .tap{cursor:pointer}
 #crankList .sel{color:var(--accent)}
+
+/* drive screen held upright in a phone holder */
+@media (orientation: portrait){
+  .gMain{flex-direction:column;align-items:stretch;justify-content:center;gap:18px}
+  .gStripe{width:auto;height:14px;align-self:stretch;margin:0}
+  .gMid{text-align:center;flex:0 0 auto}
+  .gWord{font-size:min(16vw,11vh)}
+  .gVolt{font-size:min(11vw,7vh)}
+  .gSide{text-align:center}
+  .gGain{font-size:min(14vw,9vh)}
+}

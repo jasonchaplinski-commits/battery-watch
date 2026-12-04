@@ -371,7 +371,7 @@ $('delYes').onclick = async () => {
   $('editCard').classList.add('hide'); toast('Vehicle removed'); render();
 };
 $('wakeAutoIn').onchange = () => { store.set('bw_wake_auto', $('wakeAutoIn').value === '1'); updateWake(); };
-$('glanceAutoIn').onchange = () => { store.set('bw_glance_auto', $('glanceAutoIn').value === '1'); updateGlance(); };
+$('glanceAutoIn').onchange = () => { store.set('bw_glance_auto', $('glanceAutoIn').value === '1'); glanceForceClose = true; updateGlance(); };
 
 /* ---------- Bluetooth ---------- */
 const conns = new Map();       // id -> {timer, hist...}
@@ -733,11 +733,16 @@ function glanceWanted() {
   if (glanceManual) return isRunning(m) || !!tr;
   return store.get('bw_glance_auto', true) && isRunning(m) && !!tr && !tr.glanceOff && $('fsView').classList.contains('hide') && !forceOpen;
 }
-let glanceManual = false;
+let glanceManual = false, glanceNotSince = 0, glanceForceClose = false;
 async function updateGlance() {
   const want = glanceWanted();
-  if (want && !glanceOpen) { glanceOpen = true; $('glance').classList.remove('hide'); try { await ScreenOrientation.lock({ orientation: 'landscape' }); } catch {} }
-  else if (!want && glanceOpen) { glanceOpen = false; glanceManual = false; $('glance').classList.add('hide'); try { await ScreenOrientation.unlock(); } catch {} setTimeout(render, 300); }
+  // Follows however the phone sits in its holder (no forced landscape), and rides out short Bluetooth
+  // drops: it only closes after 60 s of not driving, so it doesn't flicker open/closed.
+  if (want) glanceNotSince = 0; else if (!glanceNotSince) glanceNotSince = Date.now();
+  const closeNow = !want && (glanceForceClose || Date.now() - glanceNotSince > 60000);
+  glanceForceClose = false;
+  if (want && !glanceOpen) { glanceOpen = true; $('glance').classList.remove('hide'); }
+  else if (closeNow && glanceOpen) { glanceOpen = false; glanceManual = false; $('glance').classList.add('hide'); setTimeout(render, 300); }
   if (glanceOpen) renderGlance();
 }
 function renderGlance() {
@@ -758,7 +763,7 @@ function renderGlance() {
     $('gBar').innerHTML = `<div style="width:${pc(tr.boost)};background:var(--good)"></div><div style="width:${pc(tr.charging)};background:var(--accent)"></div><div style="width:${pc(tr.saving + (tr.pend || 0))};background:var(--warn)"></div>`;
   } else { $('gTrip').textContent = ''; $('gGain').textContent = '—'; $('gNow').textContent = ''; $('gBar').innerHTML = ''; }
 }
-$('gClose').onclick = () => { const tr = trips[current]; if (tr) tr.glanceOff = true; glanceManual = false; updateGlance(); };
+$('gClose').onclick = () => { const tr = trips[current]; if (tr) tr.glanceOff = true; glanceManual = false; glanceForceClose = true; updateGlance(); };
 $('glanceBtn').onclick = () => { if (!trips[current] && !isRunning(meta(current))) { toast('Opens once the engine is running'); return; } const tr = trips[current]; if (tr) tr.glanceOff = false; glanceManual = true; updateGlance(); };
 
 function tripHtml(t, title) {
