@@ -89,8 +89,19 @@
       <canvas id="dailyChart" data-h="150"></canvas>
       <div class="small">Engine off overnight, around 5 AM. A dropping line means the battery is wearing out or something drains it.</div>
     </div>
+    <div class="card hide" id="crankCard">
+      <div class="cardHead"><span>Last engine start</span><span class="small" id="crankWhen"></span></div>
+      <div class="grid3">
+        <div class="tile"><div class="lbl">Starter current</div><div class="val" id="crankPeak" style="color:#ffa53d">—</div></div>
+        <div class="tile"><div class="lbl">Lowest voltage</div><div class="val" id="crankMin" style="color:#38bdf8">—</div></div>
+        <div class="tile"><div class="lbl">Start</div><div class="val" id="crankVerdict">—</div></div>
+      </div>
+      <canvas id="crankChart" data-h="170"></canvas>
+      <div class="small"><span style="color:#38bdf8">■</span> Battery voltage &nbsp; <span style="color:#ffa53d">■</span> Current from the starter pack. Recorded by the starter, 10 ms steps. A healthy start stays above 9.6 V.</div>
+      <div class="list" id="crankList"></div>
+    </div>
     <div class="card">
-      <div class="cardHead"><span>Engine starts</span></div>
+      <div class="cardHead"><span>Engine starts (from 2-minute history)</span></div>
       <canvas id="startChart" data-h="140"></canvas>
       <div class="list" id="startList"></div>
     </div>

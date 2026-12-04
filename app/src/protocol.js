@@ -81,6 +81,47 @@ export const REQ_HISTORY  = req([0x05, 0, 0, 0, 1]);      // d15505 byte 6 = 01:
 // The starter acknowledges both with d1 55 0f 01.
 export const REQ_FORCE_PREP = req([0x0f, 0x03]);
 export const REQ_FORCE_GO   = req([0x0f, 0x01]);
+const u32 = n => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+// 09 + unix seconds: set the starter's clock (Ancel does this on every connect, so start times are right)
+export const reqTime = (sec) => req([0x09, ...u32(sec)]);
+// 0a + from + to (unix seconds): send the engine starts the starter recorded in that window
+export const reqCranks = (from, to) => req([0x0a, ...u32(from), ...u32(to)]);
+
+// A recorded engine start comes back as two sections:
+//  d1 55 0a 01 … [header, 29 bytes: start time at bytes 9–12] ff ff fe  then 12-bit battery voltage samples (×0.01 V) … ff fe fe
+//  d1 55 0a 02 … ff ff fe  then 12-bit starter-pack current samples (A) … ff fe fe
+// Samples are 10 ms apart.
+const hexOf = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+function samples12(hex, maxStep) {
+  let best = null;
+  for (let off = 0; off < 3; off++) {          // pick the nibble alignment that gives a smooth curve
+    const v = []; for (let i = off; i + 3 <= hex.length; i += 3) v.push(parseInt(hex.substr(i, 3), 16));
+    let rough = 0; for (let i = 1; i < v.length; i++) rough += Math.min(maxStep, Math.abs(v[i] - v[i - 1]));
+    if (!best || rough < best.rough) best = { v, rough };
+  }
+  return best ? best.v : [];
+}
+export function parseCranks(bytes) {
+  const hex = hexOf(bytes), out = [];
+  let i = hex.indexOf('d1550a01');
+  while (i >= 0) {
+    const next = hex.indexOf('d1550a01', i + 8);
+    const rec = hex.slice(i, next < 0 ? hex.length : next);
+    const t = parseInt(rec.substr(18, 8), 16) * 1000;
+    const vStart = rec.indexOf('fffffe') + 6, s2 = rec.indexOf('d1550a02');
+    const vEnd = rec.lastIndexOf('fffefe', s2 > 0 ? s2 : rec.length);
+    const volts = samples12(rec.slice(vStart, vEnd > vStart ? vEnd : rec.length), 200).map(x => x / 100).filter(x => x > 3 && x < 20);
+    let amps = [];
+    if (s2 > 0) {
+      const aStart = rec.indexOf('fffffe', s2) + 6, aEnd = rec.indexOf('fffefe', aStart);
+      amps = samples12(rec.slice(aStart, aEnd > aStart ? aEnd : rec.length), 400).filter(x => x < 4000);
+      while (amps.length && amps[amps.length - 1] === 0) amps.pop();
+    }
+    if (t > 1.6e12 && volts.length > 10) out.push({ t, volts, amps, minV: Math.min(...volts), peakA: amps.length ? Math.max(...amps) : null });
+    i = next;
+  }
+  return out;
+}
 
 export function decodePacket(bytes) {
   const out = new Uint8Array(bytes.length - bytes.length % 16);

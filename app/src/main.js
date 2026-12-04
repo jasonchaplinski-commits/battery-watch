@@ -5,7 +5,7 @@ import { KeepAwake } from '@capacitor-community/keep-awake';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { Browser } from '@capacitor/browser';
 import { App } from '@capacitor/app';
-import { SVC, WR, NT, REQ_REALTIME, REQ_HISTORY, REQ_FORCE_PREP, REQ_FORCE_GO, decodePacket, parseRealtime, parseHistory } from './protocol.js';
+import { SVC, WR, NT, REQ_REALTIME, REQ_HISTORY, REQ_FORCE_PREP, REQ_FORCE_GO, reqTime, reqCranks, parseCranks, decodePacket, parseRealtime, parseHistory } from './protocol.js';
 import { socFromVolt, CHARGING_V, BOOST_V, SURFACE_V, RUN_V, MIN2, HOUR, DAY, fmtF,
          histSeries, findStarts, morningRest, overnightDrain, grade } from './battery.js';
 
@@ -285,11 +285,42 @@ function renderHistory(d, m) {
       if (rests.length <= 8 || i % 2 === 0) { x.fillStyle = '#8a9aa6'; x.fillText(new Date(r.t).getDate(), L + i * bw + bw / 2 - 5, h - 5); }
     });
   }
+  renderCranks(d, m);
   const st = findStarts(s);
   lineChart($('startChart'), st, { yMin: 10, yMax: 12.5, ticks: [10, 11, 12], tickFmt: v => v + 'V', guides: [{ v: 10.5, c: '#ffb020' }], color: '#2ad4c6',
     marks: st.map(x => ({ t: x.t, v: x.v, c: x.v >= 10.5 ? '#3ddc84' : '#ffb020' })) });
   $('startList').innerHTML = st.length ? st.slice().reverse().slice(0, 30).map(x => `<div><span>${fmtDT(x.t)}</span><span>${x.v.toFixed(2)} V</span></div>`).join('')
     : '<div class="small">No starts found yet.</div>';
+}
+
+let crankSel = null;
+function renderCranks(d, m) {
+  const list = m.cranks || [];
+  $('crankCard').classList.toggle('hide', !list.length);
+  if (!list.length) return;
+  const sel = list.find(r => r.t === crankSel) || list[list.length - 1];
+  $('crankWhen').textContent = fmtDT(sel.t);
+  $('crankPeak').textContent = sel.peakA != null ? sel.peakA + ' A' : '—';
+  $('crankMin').textContent = sel.minV.toFixed(2) + ' V';
+  const ok = sel.minV >= 9.6;
+  $('crankVerdict').textContent = ok ? '✓ Strong' : '! Weak'; $('crankVerdict').style.color = ok ? 'var(--good)' : 'var(--warn)';
+  // chart: voltage (left axis) and starter-pack current (right axis), 10 ms per sample, like Ancel's
+  const { x, w, h } = setupCanvas($('crankChart'));
+  const L = 34, R = 40, T = 8, B = 20, n = Math.max(sel.volts.length, sel.amps.length), secs = n / 100;
+  const X = i => L + i / Math.max(1, n - 1) * (w - L - R);
+  const vLo = 8, vHi = 16, aHi = Math.max(100, Math.ceil(((sel.peakA || 0) * 1.15) / 100) * 100);
+  const YV = v => T + (vHi - Math.max(vLo, Math.min(vHi, v))) / (vHi - vLo) * (h - T - B);
+  const YA = a => T + (1 - Math.min(1, a / aHi)) * (h - T - B);
+  x.fillStyle = '#8a9aa6';
+  [8, 10, 12, 14, 16].forEach(v => { x.strokeStyle = '#25313b'; x.beginPath(); x.moveTo(L, YV(v)); x.lineTo(w - R, YV(v)); x.stroke(); x.fillText(v + 'V', 2, YV(v) + 4); });
+  [0, aHi / 2, aHi].forEach(a => x.fillText(Math.round(a) + 'A', w - R + 4, YA(a) + 4));
+  for (let s0 = 0; s0 <= secs; s0++) x.fillText(s0 + 's', X(s0 * 100) - 6, h - 5);
+  x.lineWidth = 2;
+  x.strokeStyle = '#ffa53d'; x.beginPath(); sel.amps.forEach((a, i) => i ? x.lineTo(X(i), YA(a)) : x.moveTo(X(i), YA(a))); x.stroke();
+  x.strokeStyle = '#38bdf8'; x.beginPath(); sel.volts.forEach((v, i) => i ? x.lineTo(X(i), YV(v)) : x.moveTo(X(i), YV(v))); x.stroke();
+  x.lineWidth = 1;
+  $('crankList').innerHTML = list.slice().reverse().map(r => `<div class="tap${r.t === sel.t ? ' sel' : ''}" data-t="${r.t}"><span>${fmtDT(r.t)}</span><span>${r.peakA != null ? r.peakA + ' A · ' : ''}${r.minV.toFixed(2)} V</span></div>`).join('');
+  $('crankList').querySelectorAll('[data-t]').forEach(el => el.onclick = () => { crankSel = +el.dataset.t; render(); });
 }
 
 function renderGarage() {
@@ -361,6 +392,15 @@ function onReading(id, r) {
 function onPacket(id, raw) {
   const c = conns.get(id); if (!c || raw.length < 16) return;
   const p = decodePacket(raw);
+  if (c.crank) {
+    if (p[0] === 0xd1 && p[1] === 0x55 && p[2] === 0x07) { const r = parseRealtime(p); if (r) onReading(id, r); return; }
+    if (p[0] === 0xd1 && p[1] === 0x55 && p[2] === 0x09) return;                       // clock-set acknowledgement
+    if (p[0] === 0xd1 && p[1] === 0x55 && p[2] === 0x0a && p.length === 16) {
+      if (p[3] === 0xff) return finishCranks(id);                                        // d1 55 0a ff fe fe = done
+      if (p[3] === 0x00) { if (!((p[4] << 8) | p[5])) finishCranks(id); return; }        // header: number of starts (0 = none new)
+    }
+    c.crank.buf.push(p); c.crank.last = Date.now(); return;
+  }
   if (c.histWant != null) {
     if (p[0] === 0xd1 && p[1] === 0x55 && p[2] === 0x05) { c.histWant = ((p[4] << 8) | p[5]) * 4; c.histBuf = []; c.histLen = 0; c.histT0 = Date.now(); return; }
     if (p[0] === 0xd1 && p[1] === 0x55 && p[2] === 0x07) { const r = parseRealtime(p); if (r) onReading(id, r); return; }
@@ -390,9 +430,41 @@ function startPolling(id) {
   const ask = () => BleClient.write(id, SVC, WR, toDV(REQ_REALTIME)).catch(() => {});
   c.timer = setInterval(ask, 5000); ask();
 }
+/* ---------- recorded engine starts (Ancel's "Last Cranking Data") ---------- */
+async function fetchCranks(id) {
+  const c = conns.get(id); if (!c) return;
+  if (c.histWant != null || c.crank) { setTimeout(() => fetchCranks(id), 6000); return; }
+  const m = meta(id), now = Math.floor(Date.now() / 1000);
+  const from = m.crankSince ? Math.floor(m.crankSince / 1000) : now - 30 * 86400;
+  clearInterval(c.timer);
+  c.crank = { buf: [], last: Date.now() };
+  try {
+    await BleClient.write(id, SVC, WR, toDV(reqTime(now)));
+    await new Promise(r => setTimeout(r, 300));
+    await BleClient.write(id, SVC, WR, toDV(reqCranks(from, now)));
+  } catch { c.crank = null; startPolling(id); return; }
+  const watch = setInterval(() => { const cc = conns.get(id); if (!cc || !cc.crank) return clearInterval(watch);
+    if (Date.now() - cc.crank.last > 4000) { clearInterval(watch); finishCranks(id); } }, 1000);
+}
+function finishCranks(id) {
+  const c = conns.get(id); if (!c || !c.crank) return;
+  const parts = c.crank.buf; c.crank = null;
+  const all = new Uint8Array(parts.reduce((a, b) => a + b.length, 0)); let o = 0; parts.forEach(b => { all.set(b, o); o += b.length; });
+  const recs = parseCranks(all), m = meta(id);
+  if (recs.length) {
+    const have = new Map((m.cranks || []).map(r => [r.t, r]));
+    recs.forEach(r => have.set(r.t, r));
+    m.cranks = [...have.values()].sort((a, b) => a.t - b.t).slice(-20);
+    m.crankSince = m.cranks[m.cranks.length - 1].t + 1000;
+  } else if (!m.crankSince) m.crankSince = Date.now() - 30 * DAY;
+  saveMeta(id, m); startPolling(id);
+  if (recs.length && id === current) { toast(recs.length === 1 ? 'New engine start recorded' : recs.length + ' engine starts loaded'); render(); }
+}
+
 async function syncHistory(id) {
   const c = conns.get(id); if (!c) { toast('Connect to the starter first'); return; }
   if (c.histWant != null) return;
+  if (c.crank) { setTimeout(() => syncHistory(id), 6000); return; }
   clearInterval(c.timer);
   Object.assign(c, { histWant: 0, histBuf: [], histLen: 0, histT0: Date.now(), histLast: Date.now() });
   status[id] = 'Syncing history…'; render();
@@ -415,7 +487,8 @@ async function connectDev(id, quiet) {
       await BleClient.startNotifications(id, SVC, NT, dv => onPacket(id, new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)));
       conns.set(id, { timer: null, histWant: null, since: Date.now() }); ok = true;
       startPolling(id);
-      const h = loadHist(id); if (!h || Date.now() - (h.synced || 0) > 6 * HOUR) setTimeout(() => syncHistory(id), 5000);
+      setTimeout(() => fetchCranks(id), 2500);
+      const h = loadHist(id); if (!h || Date.now() - (h.synced || 0) > 6 * HOUR) setTimeout(() => syncHistory(id), 9000);
     } catch (e) {
       try { await BleClient.disconnect(id); } catch {}
       if (attempt === 1) { status[id] = 'Connecting… try 2'; if (id === current) render(); await new Promise(r => setTimeout(r, 1200)); }
@@ -549,7 +622,8 @@ function trackTrip(id, r, m) {
   let tr = trips[id];
   if (isRunning(m)) {
     if (!tr) { const d = dev(id); tr = trips[id] = { start: r.t, lastT: r.t, saving: 0, charging: 0, boost: 0, min: r.volt, max: r.volt, offSince: 0,
-      startSoc: d ? restedSoc(d) : null, gain: 0, pendGain: 0, lowSince: 0, glanceOff: false }; }
+      startSoc: d ? restedSoc(d) : null, gain: 0, pendGain: 0, lowSince: 0, glanceOff: false };
+      setTimeout(() => fetchCranks(id), 20000); }
     const dt = Math.min(15000, r.t - tr.lastT);
     { // estimated charge gained; charging slows down as the battery fills
       const mode = runMode(r.volt), soc = (tr.startSoc ?? 70) + tr.gain, k = m.gainK || 1;
