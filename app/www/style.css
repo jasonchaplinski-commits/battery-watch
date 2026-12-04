@@ -125,3 +125,11 @@ input,select{font:inherit;background:var(--card2);color:var(--text);border:1px s
 .note.tap{cursor:pointer}
 .noteTog{color:var(--accent);white-space:nowrap}
 .noteMore{margin:6px 0 4px;line-height:1.45}
+/* landscape: keep controls clear of the Android navigation bar / camera cutout on either side */
+@media (orientation: landscape){
+  .fs,.glance{
+    padding-left:max(48px, env(safe-area-inset-left), var(--safe-area-inset-left, 0px));
+    padding-right:max(48px, env(safe-area-inset-right), var(--safe-area-inset-right, 0px));
+  }
+  .fsHead #fsTitle{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
