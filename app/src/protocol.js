@@ -90,10 +90,10 @@ export function decodePacket(bytes) {
 export function parseRealtime(p) {
   if (p[0] !== 0xd1 || p[1] !== 0x55 || p[2] !== 0x07 || p[3] === 0xff) return null;
   const u16 = i => (p[i] << 8) | p[i + 1];
-  const r = { ancelPct: p[6], volt: u16(7) / 100, state: p[5], forced: p[5] === 2 };
+  const r = { ancelPct: p[6], volt: u16(7) / 100, state: p[5] };   // state 2 = car battery being charged
   if (p.length >= 32) {
     r.tempC = u16(9);
-    // byte 11 = starter mode (0 idle, 1 output on after Force Start, 2 charging), byte 12 = starter %
+    // byte 11 = starter mode (0 idle, 1 idle with engine running, 2 charging), byte 12 = starter %
     r.starterMode = p[11]; r.starterPct = p[12]; r.starterVolt = u16(13) / 100;
     r.fullIn = p[11] === 2 ? p[4] : null;          // seconds until the pack is full (Ancel's "Full of Time")
   }

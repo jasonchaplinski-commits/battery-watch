@@ -77,7 +77,6 @@ function starterCharge(id, r) {
 }
 const fmtEta = ms => { const s = Math.round(ms / 1000); return s < 60 ? s + ' s' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function starterState(id, r) {
-  if (r.forced || r.starterMode === 1) return '⚡ Force Start on';
   const ch = starterCharge(id, r);
   if (ch) return '⚡ Charging' + (ch.eta && ch.eta < 20 * 60000 ? ' · full ' + fmtEta(ch.eta) : '');
   if (r.starterPct >= 90) return '● Ready';
