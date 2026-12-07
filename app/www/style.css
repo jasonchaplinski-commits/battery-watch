@@ -22,7 +22,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .hero{display:grid;grid-template-columns:1fr 1.3fr;gap:10px;align-items:end;margin:10px 0 4px}
 .heroCol{text-align:center}
 .pack{margin:0 auto;width:78px;height:104px;border:3px solid #4a5763;border-radius:9px;padding:4px;display:flex;align-items:flex-end;background:#121a21}
-.packFill{width:100%;height:0;background:var(--accent);border-radius:4px;transition:height .6s}
+.packFill{width:100%;height:0;background:var(--accent);border-radius:4px;transition:height .6s,background .6s}
 .carbat{position:relative;margin:0 auto;width:150px;height:100px}
 .post{position:absolute;top:0;width:18px;height:9px;border-radius:3px 3px 0 0}
 .post.neg{left:26px;background:#3b82f6}.post.pos{right:26px;background:#ef4444}
@@ -154,6 +154,7 @@ input,select{font:inherit;background:var(--card2);color:var(--text);border:1px s
 /* recorded engine starts */
 .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}
 .grid3 .val{font-size:22px}
+.val.valSm{font-size:16px;white-space:normal;line-height:1.25;padding-top:4px}
 #crankList .tap{cursor:pointer}
 #crankList .sel{color:var(--accent)}
 

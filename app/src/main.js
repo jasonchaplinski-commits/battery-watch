@@ -103,8 +103,10 @@ $('carNote').onclick = () => { if ($('carNote').classList.contains('tap')) { not
 // so 60–79% is normal, not "low".
 const band = soc => soc >= 80 ? { label: '✓ Healthy', short: 'Healthy', col: 'var(--good)', hex: '#3ddc84', pill: 'p-good' }
   : soc >= 60 ? { label: '✓ Normal', short: 'Normal', col: 'var(--good)', hex: '#3ddc84', pill: 'p-good' }
-  : soc >= 45 ? { label: '! Getting low', short: 'Getting low', col: 'var(--warn)', hex: '#ffb020', pill: 'p-warn' }
-  : { label: '! Low — charge it', short: 'Low', col: 'var(--bad)', hex: '#ff5a5f', pill: 'p-bad' };
+  : soc >= 40 ? { label: '! Low', short: 'Low', col: 'var(--warn)', hex: '#ffb020', pill: 'p-warn' }
+  : { label: '! Very low — charge it', short: 'Very low', col: 'var(--bad)', hex: '#ff5a5f', pill: 'p-bad' };
+// Super starter pack: green 60+, yellow 30–59, red under 30
+const starterCol = pct => pct >= 60 ? 'var(--good)' : pct >= 30 ? 'var(--warn)' : 'var(--bad)';
 function batteryState(d, m) {
   const r = m.last; if (!r) return null;
   if (r.volt >= RUN_V || isRunning(m)) return { charging: true };
@@ -193,15 +195,17 @@ function renderBattery(d, m, live) {
   const r = m.last, st = r && batteryState(d, m);
   if (r && r.starterPct != null) {
     $('starterPct').textContent = r.starterPct; $('packFill').style.height = r.starterPct + '%';
+    { const sc = starterCol(r.starterPct); $('packFill').style.background = sc; $('starterPctWrap').style.color = sc; }
     $('starterState').textContent = (!live && Date.now() - r.t > 2 * 60000) ? '○ Last seen ' + ago(r.t) : starterState(d.id, r);
     $('stVolt').textContent = r.starterVolt.toFixed(2) + ' V';
-  } else { $('starterPct').textContent = '—'; $('packFill').style.height = '0'; $('starterState').textContent = '—'; $('stVolt').textContent = '—'; }
+  } else { $('starterPct').textContent = '—'; $('packFill').style.height = '0'; $('starterPctWrap').style.color = 'var(--muted)'; $('starterState').textContent = '—'; $('stVolt').textContent = '—'; }
   if (!r) { ['carPct', 'carVolt', 'conf', 'temp', 'ancelPct'].forEach(k => $(k).textContent = '—'); setNote('Connecting to the starter…'); }
   else if (!live && Date.now() - r.t > 2 * 60000) {
     $('carVolt').textContent = r.volt.toFixed(2) + ' V'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtF(r.tempC);
     // keep showing the last % (like Ancel), dimmed, so it's clear it isn't live
     const ls = m.lastShown;
-    $('carPct').textContent = ls ? ls.soc : '—'; $('carPctWrap').style.color = 'var(--muted)';
+    $('carPct').textContent = ls ? ls.soc : '—'; $('carPctWrap').style.color = 'var(--muted)'; $('carPctWrap').style.opacity = '';
+    $('conf').classList.toggle('valSm', !!(ls && ls.conf && ls.conf.length > 8));
     $('carFill').style.height = ls ? ls.soc + '%' : '0'; $('carFill').style.background = ls ? ls.hex : '';
     $('carFill').style.opacity = '0.45';
     $('carState').textContent = '○ Last seen ' + ago(r.t); $('carState').style.color = 'var(--muted)';
@@ -213,12 +217,12 @@ function renderBattery(d, m, live) {
     let soc, col, state, dr;
     if (st.charging) {
       const rests = morningRest(histSeries(loadHist(d.id))), lr = rests[rests.length - 1];
-      soc = restedSoc(d); col = 'var(--accent)';
+      soc = restedSoc(d); col = null;
       const trn = trips[d.id]; if (soc != null && trn && trn.startSoc != null) soc = Math.round(trn.startSoc + trn.gain);
       state = r.volt >= BOOST_V ? '⚡ Fast charging' : r.volt >= CHARGING_V ? '⚡ Charging' : r.volt >= RUN_V ? '● Running · fuel-saving' : '● Running · alternator resting';
       if (trn && trn.startSoc != null) setNote(`Driving — about ${trn.gain >= 0 ? '+' : ''}${Math.round(trn.gain)}% so far`, `Started at ${trn.startSoc}%. This is an estimate from how long the alternator has spent charging; the real number is confirmed after the truck rests.`);
       else setNote('Engine running — showing last rested level', 'Live voltage is the alternator, not the charge level, so the % shown is the last time the battery was rested.');
-      $('conf').textContent = '—'; $('conf').style.color = 'var(--muted)';
+      $('conf').textContent = 'Held from last park'; $('conf').style.color = 'var(--muted)';
     } else if ((dr = live && powerDraw(d.id, r, m))) {
       soc = socFromVolt(dr.before, d.type); col = 'var(--warn)'; state = '⚠ Power draw';
       setNote('Something is drawing power', `Voltage fell ${dr.drop.toFixed(2)} V in the last ${Math.max(1, Math.round((r.t - dr.since) / 60000))} min — door open, lights, truck waking up, or the starter refilling itself. Showing the level from before the drop; it reads right again once things go quiet.`);
@@ -230,13 +234,17 @@ function renderBattery(d, m, live) {
       else setNote(st.note);
       $('conf').textContent = st.conf; $('conf').style.color = { High: 'var(--good)', Medium: 'var(--warn)', Low: 'var(--bad)' }[st.conf];
     }
-    $('carPct').textContent = soc == null ? '—' : soc; $('carPctWrap').style.color = col;
-    $('carFill').style.height = (soc || 0) + '%'; $('carFill').style.background = col; $('carFill').style.opacity = '';
+    // driving: color from the last parked level, a little faded, so smart-charging dips don't flash red
+    const held = col == null;
+    if (held) col = soc == null ? 'var(--muted)' : band(soc).col;
+    $('conf').classList.toggle('valSm', held);
+    $('carPct').textContent = soc == null ? '—' : soc; $('carPctWrap').style.color = col; $('carPctWrap').style.opacity = held ? '0.75' : '';
+    $('carFill').style.height = (soc || 0) + '%'; $('carFill').style.background = col; $('carFill').style.opacity = held ? '0.55' : '';
     if (soc != null) {
       const conf = $('conf').textContent, hx = band(soc).hex;
       if (!m.lastShown || m.lastShown.soc !== soc || m.lastShown.conf !== conf) { m.lastShown = { soc, conf, hex: hx }; saveMeta(d.id, m); }
     }
-    $('carState').textContent = state; $('carState').style.color = col;
+    $('carState').textContent = state; $('carState').style.color = held ? (r.volt >= CHARGING_V ? 'var(--good)' : 'var(--accent)') : col;
   }
   const fresh = live && r && Date.now() - r.t < 60000;
   $('packFlow').classList.toggle('on', !!(fresh && r.starterPct != null && starterCharge(d.id, r)));
@@ -687,7 +695,7 @@ function renderForce() {
   if (!forceOpen) return;
   const d = dev(current), r = d && meta(d.id).last;
   if (!r || r.starterPct == null) return;
-  $('fPct').textContent = r.starterPct; $('fPack').style.height = r.starterPct + '%';
+  $('fPct').textContent = r.starterPct; $('fPack').style.height = r.starterPct + '%'; $('fPack').style.background = starterCol(r.starterPct);
   const ch = r.starterMode === 2;
   $('fFlow').classList.toggle('on', ch);
   $('fState').textContent = ch ? '⚡ Topping up' + (r.fullIn ? ' · full in ' + fmtEta(r.fullIn * 1000) : '') : r.starterPct >= 100 ? '● Full — ready' : '● Ready';
