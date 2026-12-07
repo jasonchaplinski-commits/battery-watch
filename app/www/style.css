@@ -168,3 +168,76 @@ input,select{font:inherit;background:var(--card2);color:var(--text);border:1px s
   .gSide{text-align:center}
   .gGain{font-size:min(14vw,9vh)}
 }
+
+/* ===== Ancel-style layout ===== */
+.sec{background:#121a21;border-radius:12px;padding:10px;margin:10px 0}
+.secHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:15px}
+.secHead .ic{font-style:normal;color:var(--accent);margin-right:4px}
+.tapHead{cursor:pointer}.muted{color:var(--muted)}
+.detail{background:linear-gradient(90deg,#22d3ee,#2ad4c6);color:#062420;font-size:13px;font-weight:600;padding:5px 10px;border-radius:6px}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.gt{position:relative;border-radius:10px;padding:10px 6px 8px;text-align:center;background:#0d1418;border:1px solid #33404a}
+.gt .lbl{color:#d6dee5;font-size:13px}
+.gt .v{font-size:24px;font-weight:700;margin-top:4px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.gt .v.valSm{font-size:15px;white-space:normal;line-height:1.25}
+.gt .gi{font-size:15px;margin-top:2px;opacity:.9}
+.c-soc{border-color:#1b8aa1;box-shadow:inset 0 0 14px rgba(34,211,238,.28),0 0 8px rgba(34,211,238,.12)}.c-soc .v,.c-soc .gi{color:#3ad7f2}
+.c-volt{border-color:#8a7a1d;box-shadow:inset 0 0 14px rgba(250,204,21,.22),0 0 8px rgba(250,204,21,.1)}.c-volt .v,.c-volt .gi{color:var(--volt)}
+.c-temp{border-color:#7b3bb0;box-shadow:inset 0 0 14px rgba(192,132,252,.28),0 0 8px rgba(192,132,252,.12)}.c-temp .v,.c-temp .gi{color:#c084fc}
+.c-good{border-color:#1f8a4a;box-shadow:inset 0 0 14px rgba(61,220,132,.25)}.c-good .v{color:var(--good)}
+.c-blue{border-color:#2a6fd1;box-shadow:inset 0 0 14px rgba(96,165,250,.25)}.c-blue .v{color:#60a5fa}
+.c-conf{border-color:#33404a}
+.c-warnT{border-color:#8a6a1d;box-shadow:inset 0 0 14px rgba(255,176,32,.25)}
+.c-badT{border-color:#9a2b30;box-shadow:inset 0 0 14px rgba(255,90,95,.3)}
+.legend{display:flex;gap:16px;font-size:13px;margin-bottom:4px}.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.chartCtl{display:flex;gap:8px;margin-bottom:8px}.chartCtl #metricSeg{flex:0 0 auto}.chartCtl #rangeSeg{flex:1;margin:0}
+.pageTitle{text-align:center;font-size:19px;font-weight:600;padding:8px 0 6px}
+.btnGrad{background:linear-gradient(90deg,#22d3ee,#34d399);color:#06201c;font-weight:700;border-radius:10px;padding:13px 16px;font-size:16px}
+.engine{text-align:center;font-size:44px;color:#9aa6b0;margin:4px 0}
+
+/* 3D-looking starter pack + car battery, like Ancel's pictures */
+.pack3d{perspective:260px;display:inline-block}
+.pack3d .pack{transform:rotateY(16deg);border:0;border-radius:7px;background:linear-gradient(90deg,#2b333a,#3b444c);padding:7px 7px 7px 9px;box-shadow:-6px 6px 14px rgba(0,0,0,.55),inset 0 0 0 2px #4b555e}
+.pack3d .packFill{border-radius:3px;background:linear-gradient(180deg,#9ff6ff,#21c9e6)!important;box-shadow:0 0 18px rgba(34,211,238,.45)}
+.pack3d.big .pack{width:110px;height:140px}
+.carbat{width:170px;height:112px}
+.carbat .lid{position:absolute;left:-4px;right:-4px;top:9px;height:11px;border-radius:3px;background:linear-gradient(180deg,#6d767e,#4b545b)}
+.carbat .foot{position:absolute;left:-4px;right:-4px;bottom:0;height:8px;border-radius:2px;background:#4b545b}
+.post{top:0;width:16px;height:10px}
+.post.neg{left:34px;background:radial-gradient(circle at 50% 30%,#6aa7ff,#1d4fbf)}.post.pos{right:34px;background:radial-gradient(circle at 50% 30%,#ff8a8a,#b31d22)}
+.carBody{top:20px;bottom:8px;left:4px;right:4px;border:0;border-radius:0;padding:0;background:linear-gradient(180deg,#22282d,#30373d);box-shadow:inset 0 0 0 2px #59626a}
+.carFill{border-radius:0;box-shadow:0 0 16px rgba(255,255,255,.08)}
+.sHero{display:flex;align-items:center;justify-content:center;gap:26px;padding:16px 0 6px}
+.heroPct.big{font-size:60px}
+
+/* Ancel-style charging arrow: bright white, glowing, gliding down into the battery */
+.flow{width:40px;height:46px;margin-left:-20px}
+.flow svg{stroke-width:3.6;filter:drop-shadow(0 0 5px rgba(255,255,255,.95)) drop-shadow(0 0 12px rgba(255,255,255,.55))}
+.flow::before{content:'';position:absolute;left:50%;bottom:60%;width:26px;height:46px;margin-left:-13px;background:linear-gradient(180deg,rgba(255,255,255,0),rgba(255,255,255,.35));border-radius:13px 13px 4px 4px;filter:blur(3px)}
+.flow.on{animation:flow 1.5s ease-in infinite}
+
+/* devices list */
+.devCard{background:#121a21;border-radius:12px;padding:12px;margin:10px 0;display:flex;align-items:center;gap:12px;cursor:pointer}
+.devCard .info{flex:1;min-width:0}
+.devCard .nm{font-size:17px;font-weight:600;margin-top:4px}
+.devCard .sn{font-size:13px;color:var(--muted)}
+.devCard .stat{font-size:13px;margin-top:3px}
+.devImg{width:52px;height:28px;border-radius:5px;background:linear-gradient(90deg,#1c2227,#3a4249);box-shadow:inset 0 0 0 1px #59626a;position:relative}
+.devImg::after{content:'';position:absolute;right:6px;top:7px;width:12px;height:14px;border-radius:2px;background:#e8eef2;opacity:.8}
+.devChk{color:var(--accent);font-size:20px}
+
+/* settings */
+.vehTabs{display:flex;gap:18px;overflow-x:auto;padding:6px 2px 4px;font-size:15px}
+.vehTabs button{color:var(--text);padding:4px 0;white-space:nowrap;border-bottom:2px solid transparent}
+.vehTabs button.on{color:var(--accent);border-bottom-color:var(--accent)}
+.setRow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 2px;border-bottom:1px solid var(--line)}
+.setRow:last-child{border-bottom:0}
+.setRow b{font-weight:500;font-size:15px}.setRow small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+select.mini{width:auto;padding:7px 10px}
+#unitSeg{flex:0 0 auto}
+.crankItem{background:#121a21;border-radius:12px;padding:10px;margin:10px 0;cursor:pointer}
+.crankItem.sel{box-shadow:0 0 0 1px var(--accent)}
+.crankItem .secHead{font-size:14px;margin-bottom:6px}
+.devImg{width:56px;height:30px;background:linear-gradient(90deg,#15191d,#2c3339)}
+.devImg::after{left:7px;right:7px;top:11px;width:auto;height:8px;border-radius:2px;background:linear-gradient(90deg,#22c8e5,#9ff6ff);opacity:.9}

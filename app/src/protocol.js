@@ -108,6 +108,7 @@ export function parseCranks(bytes) {
     const next = hex.indexOf('d1550a01', i + 8);
     const rec = hex.slice(i, next < 0 ? hex.length : next);
     const t = parseInt(rec.substr(18, 8), 16) * 1000;
+    const crankV = parseInt(rec.substr(10, 4), 16) / 100;    // Ancel's "Cranking Voltage" (bytes 5–6)
     const vStart = rec.indexOf('fffffe') + 6, s2 = rec.indexOf('d1550a02');
     const vEnd = rec.lastIndexOf('fffefe', s2 > 0 ? s2 : rec.length);
     const volts = samples12(rec.slice(vStart, vEnd > vStart ? vEnd : rec.length), 200).map(x => x / 100).filter(x => x > 3 && x < 20);
@@ -117,7 +118,7 @@ export function parseCranks(bytes) {
       amps = samples12(rec.slice(aStart, aEnd > aStart ? aEnd : rec.length), 400).filter(x => x < 4000);
       while (amps.length && amps[amps.length - 1] === 0) amps.pop();
     }
-    if (t > 1.6e12 && volts.length > 10) out.push({ t, volts, amps, minV: Math.min(...volts), peakA: amps.length ? Math.max(...amps) : null });
+    if (t > 1.6e12 && volts.length > 10) out.push({ t, volts, amps, crankV: crankV > 5 && crankV < 20 ? crankV : null, minV: Math.min(...volts), peakA: amps.length ? Math.max(...amps) : null });
     i = next;
   }
   return out;

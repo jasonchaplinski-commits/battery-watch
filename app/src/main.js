@@ -174,34 +174,36 @@ function drawMain(canvas, d, hOverride) {
 }
 
 /* ---------- rendering ---------- */
+const fmtT = c => c == null ? '—' : store.get('bw_unit', 'F') === 'C' ? (Math.round(c * 10) / 10) + '°C' : fmtF(c);
 function render() {
   const d = dev(current);
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
-  ['battery', 'drive', 'history', 'garage'].forEach(t => $('v-' + t).classList.toggle('hide', t !== tab));
+  ['battery', 'starter', 'history', 'devices', 'settings'].forEach(t => $('v-' + t).classList.toggle('hide', t !== tab));
   const live = d && conns.has(d.id);
   $('btDot').classList.toggle('on', !!live);
   $('model').textContent = d ? d.model || 'Ancel' : '—';
   $('vehName').textContent = d ? d.name : 'Battery Watch';
   const m = d ? meta(d.id) : null;
-  $('vehSub').textContent = !d ? 'Add a vehicle in Garage' : (status[d.id] || (live ? 'Connected · live' : m.last ? 'Last reading ' + ago(m.last.t) : 'Not connected')) ;
-  if (tab === 'battery') renderBattery(d, m, live);
-  if (tab === 'drive') renderDrive(d, m, live);
-  if (tab === 'history') renderHistory(d, m);
-  if (tab === 'garage') renderGarage();
+  $('vehSub').textContent = !d ? 'Add a vehicle in Devices' : (status[d.id] || (live ? 'Connected · live' : m.last ? 'Last reading ' + ago(m.last.t) : 'Not connected')) ;
+  if (tab === 'battery') { renderBattery(d, m, live); renderDrive(d, m, live); renderHomeCrank(d, m); }
+  if (tab === 'starter') renderStarter(d, m, live);
+  if (tab === 'history') { renderChartCard(d, m); renderHistory(d, m); }
+  if (tab === 'devices') renderGarage();
+  if (tab === 'settings') renderSettings();
 }
 
 function renderBattery(d, m, live) {
-  if (!d) { setNote('Go to Garage → Add a vehicle.'); return; }
+  if (!d) { setNote('Go to Devices → Add Device.'); return; }
   const r = m.last, st = r && batteryState(d, m);
   if (r && r.starterPct != null) {
     $('starterPct').textContent = r.starterPct; $('packFill').style.height = r.starterPct + '%';
     { const sc = starterCol(r.starterPct); $('packFill').style.background = sc; $('starterPctWrap').style.color = sc; }
     $('starterState').textContent = (!live && Date.now() - r.t > 2 * 60000) ? '○ Last seen ' + ago(r.t) : starterState(d.id, r);
-    $('stVolt').textContent = r.starterVolt.toFixed(2) + ' V';
-  } else { $('starterPct').textContent = '—'; $('packFill').style.height = '0'; $('starterPctWrap').style.color = 'var(--muted)'; $('starterState').textContent = '—'; $('stVolt').textContent = '—'; }
+    $('stVolt').textContent = r.starterVolt.toFixed(2) + 'v'; $('bStPct').textContent = r.starterPct + '%';
+  } else { $('bStPct').textContent = '—'; $('starterPct').textContent = '—'; $('packFill').style.height = '0'; $('starterPctWrap').style.color = 'var(--muted)'; $('starterState').textContent = '—'; $('stVolt').textContent = '—'; }
   if (!r) { ['carPct', 'carVolt', 'conf', 'temp', 'ancelPct'].forEach(k => $(k).textContent = '—'); setNote('Connecting to the starter…'); }
   else if (!live && Date.now() - r.t > 2 * 60000) {
-    $('carVolt').textContent = r.volt.toFixed(2) + ' V'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtF(r.tempC);
+    $('carVolt').textContent = r.volt.toFixed(2) + 'v'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtT(r.tempC);
     // keep showing the last % (like Ancel), dimmed, so it's clear it isn't live
     const ls = m.lastShown;
     $('carPct').textContent = ls ? ls.soc : '—'; $('carPctWrap').style.color = 'var(--muted)'; $('carPctWrap').style.opacity = '';
@@ -213,7 +215,7 @@ function renderBattery(d, m, live) {
     setNote(`Reconnecting… numbers from ${ago(r.t)}`, "Stay near the truck and close the Ancel app if it's open.");
   }
   else {
-    $('carVolt').textContent = r.volt.toFixed(2) + ' V'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtF(r.tempC);
+    $('carVolt').textContent = r.volt.toFixed(2) + 'v'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtT(r.tempC);
     let soc, col, state, dr;
     if (st.charging) {
       const rests = morningRest(histSeries(loadHist(d.id))), lr = rests[rests.length - 1];
@@ -249,6 +251,15 @@ function renderBattery(d, m, live) {
   const fresh = live && r && Date.now() - r.t < 60000;
   $('packFlow').classList.toggle('on', !!(fresh && r.starterPct != null && starterCharge(d.id, r)));
   $('carFlow').classList.toggle('on', !!(fresh && st && st.charging && r.volt >= CHARGING_V));
+  // car battery SoC tile mirrors the big number, colored like Ancel's glowing tiles
+  { const pct = $('carPct').textContent, tile = $('carSocTile'), sc = pct === '—' ? null : band(+pct);
+    $('carSoc2').textContent = pct === '—' ? '—' : pct + '%';
+    $('carSoc2').style.color = sc ? sc.col : 'var(--muted)';
+    tile.className = 'gt ' + (!sc ? 'c-conf' : sc.col === 'var(--good)' ? 'c-good' : sc.col === 'var(--warn)' ? 'c-warnT' : 'c-badT'); }
+}
+
+function renderChartCard(d, m) {
+  if (!d) return;
   document.querySelectorAll('#metricSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === metric));
   document.querySelectorAll('#rangeSeg button').forEach(b => b.classList.toggle('on', +b.dataset.r === range));
   $('chartTitle').textContent = 'Car battery';
@@ -260,11 +271,26 @@ function renderBattery(d, m, live) {
   if (lt) $('lastTrip').innerHTML = tripHtml(lt, fmtDT(lt.start));
 }
 
+/* ---------- starter tab ---------- */
+function renderStarter(d, m, live) {
+  const r = m && m.last;
+  if (!d || !r || r.starterPct == null) { ['sPct', 'sSoc', 'sVolt', 'sTemp', 'sLastA', 'sStarts'].forEach(k => $(k).textContent = '—'); $('sState').textContent = '—'; $('sPackFill').style.height = '0'; return; }
+  const sc = starterCol(r.starterPct), stale = !live && Date.now() - r.t > 2 * 60000;
+  $('sPct').textContent = r.starterPct; $('sPctWrap').style.color = sc;
+  $('sPackFill').style.height = r.starterPct + '%';
+  $('sState').textContent = stale ? '○ Last seen ' + ago(r.t) : starterState(d.id, r);
+  $('sSoc').textContent = r.starterPct + '%'; $('sVolt').textContent = r.starterVolt.toFixed(2) + 'v'; $('sTemp').textContent = fmtT(r.tempC);
+  const cr = m.cranks || [];
+  $('sLastA').textContent = cr.length && cr[cr.length - 1].peakA != null ? cr[cr.length - 1].peakA + 'A' : '—';
+  $('sStarts').textContent = cr.length || '—';
+  $('sFlow').classList.toggle('on', !!(!stale && Date.now() - r.t < 60000 && starterCharge(d.id, r)));
+}
+
 function renderDrive(d, m, live) {
   const r = m && m.last, running = live && r && isRunning(m);
   if (!d || !r) { $('driveVolt').textContent = '—'; pill($('modePill'), live ? 'Waiting for reading' : 'Not connected', 'p-mute'); }
   else {
-    $('driveVolt').innerHTML = r.volt.toFixed(2) + '<span style="font-size:30px"> V</span>';
+    $('driveVolt').textContent = r.volt.toFixed(2) + ' V';
     if (!running) { pill($('modePill'), 'Engine off', ''); $('modeNote').textContent = 'Start the engine to see the charging system live.'; }
     else if (r.volt >= BOOST_V) { pill($('modePill'), 'Fast charging', 'p-good'); $('modeNote').textContent = 'Alternator is pushing full charge into the battery.'; }
     else if (r.volt >= CHARGING_V) { pill($('modePill'), 'Charging', 'p-info'); $('modeNote').textContent = 'Battery is charging at a moderate rate.'; }
@@ -275,6 +301,7 @@ function renderDrive(d, m, live) {
   lineChart($('liveChart'), ((d && liveBuf[d.id]) || []).filter(p => p.t >= cutoff), { yMin: 11.5, yMax: 15, ticks: [12, 13, 14, 15], tickFmt: v => v + 'V',
     guides: [{ v: CHARGING_V, c: '#2ad4c6' }, { v: BOOST_V, c: '#3ddc84' }], xfmt: t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) });
   const tr = d && trips[d.id];
+  $('driveSec').classList.toggle('hide', !(running || tr));
   $('tripNow').innerHTML = tr ? '<div style="margin-top:12px">' + tripHtml(tr, 'This trip') + '</div>' : '';
   renderWake();
 }
@@ -287,7 +314,7 @@ function renderHistory(d, m) {
     $('reasons').innerHTML = gr.reasons.map(r => `<div class="reason"><b>${r[0]}</b><span>${esc(r[1])}</span></div>`).join('');
   } else { $('grade').textContent = '—'; $('gradeSum').textContent = 'Connect to load history from the starter.'; $('reasons').innerHTML = ''; }
   if (d.installed) { const mo = Math.round((Date.now() - new Date(d.installed + '-01').getTime()) / (30.44 * DAY)); $('ageText').textContent = 'Battery age ' + (mo >= 24 ? (mo / 12).toFixed(1) + ' yr' : mo + ' mo'); }
-  else $('ageText').textContent = 'Set install month in Garage';
+  else $('ageText').textContent = 'Set install month in Settings';
   // morning bars
   const rests = morningRest(s).slice(-14), { x, w, h } = setupCanvas($('dailyChart'));
   if (!rests.length) { x.fillStyle = '#8a9aa6'; x.fillText('No data yet', 38, h / 2); }
@@ -316,12 +343,25 @@ function renderCranks(d, m) {
   if (!list.length) return;
   const sel = list.find(r => r.t === crankSel) || list[list.length - 1];
   $('crankWhen').textContent = fmtDT(sel.t);
-  $('crankPeak').textContent = sel.peakA != null ? sel.peakA + ' A' : '—';
-  $('crankMin').textContent = sel.minV.toFixed(2) + ' V';
   const ok = sel.minV >= 9.6;
   $('crankVerdict').textContent = ok ? '✓ Strong' : '! Weak'; $('crankVerdict').style.color = ok ? 'var(--good)' : 'var(--warn)';
-  // chart: voltage (left axis) and starter-pack current (right axis), 10 ms per sample, like Ancel's
-  const { x, w, h } = setupCanvas($('crankChart'));
+  drawCrank($('crankChart'), sel);
+  $('crankList').innerHTML = list.slice().reverse().map(r => `<div class="crankItem${r.t === sel.t ? ' sel' : ''}" data-t="${r.t}">
+    <div class="secHead"><span>${fmtDT(r.t)}</span><span style="color:${r.minV >= 9.6 ? 'var(--good)' : 'var(--warn)'}">${r.minV >= 9.6 ? '✓ Strong' : '! Weak'} ›</span></div>
+    <div class="g3"><div class="gt c-good"><div class="lbl">Discharge current</div><div class="v">${r.peakA != null ? r.peakA + 'A' : '—'}</div></div>
+    <div class="gt c-temp"><div class="lbl">Lowest dip</div><div class="v">${r.minV.toFixed(2)}v</div></div>
+    <div class="gt c-volt"><div class="lbl">Cranking voltage</div><div class="v">${r.crankV != null ? r.crankV.toFixed(2) + 'v' : '—'}</div></div></div></div>`).join('');
+  $('crankList').querySelectorAll('[data-t]').forEach(el => el.onclick = () => { crankSel = +el.dataset.t; render(); window.scrollTo({ top: $('crankCard').offsetTop - 70, behavior: 'smooth' }); });
+}
+function renderHomeCrank(d, m) {
+  const list = (m && m.cranks) || [], sel = list[list.length - 1];
+  if (!sel) { setupCanvas($('homeCrank')); $('homeCrankNote').textContent = 'Recorded starts load from the starter after it connects.'; return; }
+  drawCrank($('homeCrank'), sel);
+  $('homeCrankNote').textContent = `${fmtDT(sel.t)} · ${sel.peakA != null ? sel.peakA + ' A · ' : ''}lowest ${sel.minV.toFixed(2)} V · ${sel.minV >= 9.6 ? 'strong start' : 'weak start'}`;
+}
+function drawCrank(canvas, sel) {
+  // voltage (left axis) and starter-pack current (right axis), 10 ms per sample, like Ancel's
+  const { x, w, h } = setupCanvas(canvas);
   const L = 34, R = 40, T = 8, B = 20, n = Math.max(sel.volts.length, sel.amps.length), secs = n / 100;
   const X = i => L + i / Math.max(1, n - 1) * (w - L - R);
   const vLo = 8, vHi = 16, aHi = Math.max(100, Math.ceil(((sel.peakA || 0) * 1.15) / 100) * 100);
@@ -331,52 +371,66 @@ function renderCranks(d, m) {
   [8, 10, 12, 14, 16].forEach(v => { x.strokeStyle = '#25313b'; x.beginPath(); x.moveTo(L, YV(v)); x.lineTo(w - R, YV(v)); x.stroke(); x.fillText(v + 'V', 2, YV(v) + 4); });
   [0, aHi / 2, aHi].forEach(a => x.fillText(Math.round(a) + 'A', w - R + 4, YA(a) + 4));
   for (let s0 = 0; s0 <= secs; s0++) x.fillText(s0 + 's', X(s0 * 100) - 6, h - 5);
+  const area = (pts, Y, col) => { if (!pts.length) return; x.beginPath(); x.moveTo(X(0), h - B); pts.forEach((p, i) => x.lineTo(X(i), Y(p))); x.lineTo(X(pts.length - 1), h - B); x.closePath(); x.fillStyle = col; x.fill(); };
+  area(sel.volts, YV, 'rgba(56,189,248,.28)'); area(sel.amps, YA, 'rgba(255,165,61,.28)');
   x.lineWidth = 2;
   x.strokeStyle = '#ffa53d'; x.beginPath(); sel.amps.forEach((a, i) => i ? x.lineTo(X(i), YA(a)) : x.moveTo(X(i), YA(a))); x.stroke();
   x.strokeStyle = '#38bdf8'; x.beginPath(); sel.volts.forEach((v, i) => i ? x.lineTo(X(i), YV(v)) : x.moveTo(X(i), YV(v))); x.stroke();
   x.lineWidth = 1;
-  $('crankList').innerHTML = list.slice().reverse().map(r => `<div class="tap${r.t === sel.t ? ' sel' : ''}" data-t="${r.t}"><span>${fmtDT(r.t)}</span><span>${r.peakA != null ? r.peakA + ' A · ' : ''}${r.minV.toFixed(2)} V</span></div>`).join('');
-  $('crankList').querySelectorAll('[data-t]').forEach(el => el.onclick = () => { crankSel = +el.dataset.t; render(); });
 }
 
 function renderGarage() {
   $('garageList').innerHTML = devices.length ? devices.map(d => {
     const m = meta(d.id), r = m.last, st = r && batteryState(d, m), live = conns.has(d.id);
-    let big = '—', p = ['No reading yet', ''];
-    if (r) { if (st.charging) { big = 'Charging'; p = ['Running', 'p-info']; } else { big = st.soc + '%'; { const b = band(st.soc); p = [b.short, b.pill]; } } }
-    const gr = histSeries(loadHist(d.id)).length ? grade(d, histSeries(loadHist(d.id)), m) : null;
-    return `<div class="card gcard" data-id="${d.id}">
-      <div class="gtop"><b>${esc(d.name)} <span class="small">${esc(d.model || '')}</span></b><span class="pill ${p[1]}" style="font-size:12px;padding:4px 10px">${p[0]}</span></div>
-      <div class="gbody"><div><div class="gbig">${big}</div><div class="small">${live ? '● Live' : r ? ago(r.t) : 'Not connected'}${r ? ' · ' + r.volt.toFixed(2) + ' V' : ''}${r && r.starterPct != null ? ' · starter ' + r.starterPct + '%' : ''}</div></div>
-      <div style="text-align:right">${gr ? `<div class="small">Health</div><div class="gbig" style="color:${gr.col}">${gr.g}</div>` : ''}</div></div>
-      <div class="row"><button class="btn2" data-open="${d.id}">Open</button><button class="btn2" data-edit="${d.id}">Settings</button></div></div>`;
-  }).join('') : '<div class="card"><b>No vehicles yet</b><p class="small">Tap “Add a vehicle”, stand by the car, and pick its starter.</p></div>';
-  document.querySelectorAll('[data-open]').forEach(b => b.onclick = e => { e.stopPropagation(); select(b.dataset.open); tab = 'battery'; render(); });
-  document.querySelectorAll('[data-edit]').forEach(b => b.onclick = e => { e.stopPropagation(); openEdit(b.dataset.edit); });
+    let stat = 'No reading yet', col = 'var(--muted)';
+    if (r) { if (st.charging) { stat = 'Engine running'; col = 'var(--accent)'; } else { const b = band(st.soc); stat = st.soc + '% · ' + b.short; col = b.col; } }
+    return `<div class="devCard" data-open="${d.id}">
+      <div class="info"><span class="model">${esc(d.model || 'Ancel')}</span>
+        <div class="nm">${esc(d.name)}</div><div class="sn">Serial No.: ${serial(d.id).replace(/:/g, '')}</div>
+        <div class="stat"><span style="color:${col}">${stat}</span> <span class="muted">· ${live ? '● Live' : r ? ago(r.t) : 'Not connected'}${r && r.starterPct != null ? ' · starter ' + r.starterPct + '%' : ''}</span></div></div>
+      <div class="devImg"></div>
+      <div class="devChk">${d.id === current ? '✓' : '›'}</div></div>`;
+  }).join('') : '<div class="sec"><b>No devices yet</b><p class="small">Tap “Add Device”, stand by the vehicle, and pick its starter.</p></div>';
+  document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { select(b.dataset.open); tab = 'battery'; render(); });
+}
+
+/* ---------- settings tab ---------- */
+function renderSettings() {
+  if (!editing || !dev(editing)) editing = current || (devices[0] && devices[0].id) || null;
+  $('vehTabs').innerHTML = devices.map(d => `<button data-v="${d.id}" class="${d.id === editing ? 'on' : ''}">${esc(d.name)}</button>`).join('');
+  $('vehTabs').querySelectorAll('[data-v]').forEach(b => b.onclick = () => { editing = b.dataset.v; fillEdit(); renderSettings(); });
+  $('editCard').classList.toggle('hide', !editing);
+  if (editing && $('nameIn').dataset.for !== editing) fillEdit();
   $('wakeAutoIn').value = store.get('bw_wake_auto', true) ? '1' : '0';
   $('glanceAutoIn').value = store.get('bw_glance_auto', true) ? '1' : '0';
+  document.querySelectorAll('#unitSeg button').forEach(b => b.classList.toggle('on', b.dataset.u === store.get('bw_unit', 'F')));
   $('ver').textContent = 'v' + APP_VERSION;
 }
+function fillEdit() {
+  const d = dev(editing); if (!d) return;
+  $('editTitle').textContent = d.name; $('editSerial').textContent = 'Serial ' + serial(d.id);
+  $('nameIn').value = d.name; $('nameIn').dataset.for = d.id; $('typeIn').value = d.type || 'flooded'; $('installIn').value = d.installed || '';
+  $('delConfirm').classList.add('hide'); $('delBtn').classList.remove('hide');
+}
+document.querySelectorAll('#unitSeg button').forEach(b => b.onclick = () => { store.set('bw_unit', b.dataset.u); render(); });
+$('toStarter').onclick = () => { tab = 'starter'; render(); window.scrollTo(0, 0); };
+$('toCranks').onclick = () => { tab = 'history'; render(); setTimeout(() => { const c = $('crankCard'); if (!c.classList.contains('hide')) window.scrollTo({ top: c.offsetTop - 70, behavior: 'smooth' }); }, 50); };
+$('sLastTile').onclick = $('toCranks').onclick;
 
 function select(id) { current = id; store.set('bw_current', id); }
 
 /* ---------- settings / edit ---------- */
 function openEdit(id) {
-  const d = dev(id); if (!d) return; editing = id;
-  $('editCard').classList.remove('hide'); $('editTitle').textContent = d.name; $('editSerial').textContent = 'Serial ' + serial(id);
-  $('nameIn').value = d.name; $('typeIn').value = d.type || 'flooded'; $('installIn').value = d.installed || '';
-  $('delConfirm').classList.add('hide'); $('delBtn').classList.remove('hide');
-  $('editCard').scrollIntoView({ behavior: 'smooth' });
+  if (!dev(id)) return; editing = id; tab = 'settings'; fillEdit(); render(); window.scrollTo(0, 0);
 }
-$('saveBtn').onclick = () => { const d = dev(editing); if (!d) return; d.name = $('nameIn').value.trim() || d.name; d.type = $('typeIn').value; d.installed = $('installIn').value || null; store.set('bw_devices', devices); $('editCard').classList.add('hide'); toast('Saved'); render(); };
-$('cancelEdit').onclick = () => $('editCard').classList.add('hide');
+$('saveBtn').onclick = () => { const d = dev(editing); if (!d) return; d.name = $('nameIn').value.trim() || d.name; d.type = $('typeIn').value; d.installed = $('installIn').value || null; store.set('bw_devices', devices); fillEdit(); toast('Saved'); render(); };
 $('delBtn').onclick = () => { const d = dev(editing); $('delQ').textContent = 'Remove ' + d.name + '?'; $('delConfirm').classList.remove('hide'); $('delBtn').classList.add('hide'); };
 $('delNo').onclick = () => { $('delConfirm').classList.add('hide'); $('delBtn').classList.remove('hide'); };
 $('delYes').onclick = async () => {
   const id = editing; await disconnectDev(id);
   devices = devices.filter(d => d.id !== id); store.set('bw_devices', devices); ['bw_meta_', 'bw_hist_'].forEach(k => store.del(k + id));
   if (current === id) select(devices[0] ? devices[0].id : null);
-  $('editCard').classList.add('hide'); toast('Vehicle removed'); render();
+  editing = null; $('nameIn').dataset.for = ''; toast('Vehicle removed'); render();
 };
 $('wakeAutoIn').onchange = () => { store.set('bw_wake_auto', $('wakeAutoIn').value === '1'); updateWake(); };
 $('glanceAutoIn').onchange = () => { store.set('bw_glance_auto', $('glanceAutoIn').value === '1'); glanceForceClose = true; updateGlance(); };
@@ -403,7 +457,7 @@ function onReading(id, r) {
   if (liveBuf[id].length > 400) liveBuf[id].splice(0, liveBuf[id].length - 400);
   { const d = dev(id); if (d) { const st = batteryState(d, m); if (st && !st.charging) { calibrateGain(d, m, st); if (st.conf === 'High') { m.restSoc = { soc: st.soc, t: r.t }; saveMeta(id, m); } } } }
   if (id === current) { updateGlance(); renderForce(); }
-  if (id === current || tab === 'garage') render();
+  if (id === current || tab === 'devices') render();
 }
 function onPacket(id, raw) {
   const c = conns.get(id); if (!c || raw.length < 16) return;
@@ -451,6 +505,7 @@ async function fetchCranks(id) {
   const c = conns.get(id); if (!c) return;
   if (c.histWant != null || c.crank) { setTimeout(() => fetchCranks(id), 6000); return; }
   const m = meta(id), now = Math.floor(Date.now() / 1000);
+  if ((m.cranks || []).some(r => r.crankV == null)) m.crankSince = null;   // older records lack cranking voltage: reload them once
   const from = m.crankSince ? Math.floor(m.crankSince / 1000) : now - 30 * 86400;
   clearInterval(c.timer);
   c.crank = { buf: [], last: Date.now() };
@@ -581,14 +636,14 @@ async function pickScanned(id) {
   if (!dev(id)) { const k = KNOWN[id]; devices.push({ id, name: k ? k[0] : 'My vehicle', model: k ? k[1] : 'Ancel', type: 'flooded' }); store.set('bw_devices', devices); }
   select(id); tab = 'battery'; render();
   await connectDev(id);
-  if (!KNOWN[id]) { tab = 'garage'; render(); openEdit(id); toast('Name your vehicle and set its battery type'); }
+  if (!KNOWN[id]) { openEdit(id); toast('Name your vehicle and set its battery type'); }
 }
 $('addBtn').onclick = openScan;
 $('scanClose').onclick = () => { stopScan(); $('scanSheet').classList.add('hide'); };
 
 /* ---------- vehicle picker (tap the name at the top) ---------- */
 $('vehicleBtn').onclick = () => {
-  if (!devices.length) { tab = 'garage'; render(); return; }
+  if (!devices.length) { tab = 'devices'; render(); return; }
   $('pickList').innerHTML = devices.map(d => `<div class="scanItem" data-id="${d.id}"><span><b>${esc(d.name)}</b><span class="sig">${esc(d.model || '')} · ${conns.has(d.id) ? 'live' : 'not connected'}</span></span><span>›</span></div>`).join('');
   document.querySelectorAll('#pickList .scanItem').forEach(el => el.onclick = () => { select(el.dataset.id); $('pickSheet').classList.add('hide'); connectDev(el.dataset.id, true); render(); });
   $('pickSheet').classList.remove('hide');
@@ -808,8 +863,8 @@ async function checkUpdate(manual) {
     const asset = (rel.assets || []).find(a => a.name.endsWith('.apk'));
     if (rel.tag_name && asset && newer(rel.tag_name, APP_VERSION)) {
       $('updNote').innerHTML = `New version ${esc(rel.tag_name)} available. <a href="#" id="getUpd" style="color:var(--accent)">Download and install</a>`;
-      $('getUpd').onclick = e => { e.preventDefault(); Browser.open({ url: asset.browser_download_url }); };
-      if (!manual) toast(`Update ${rel.tag_name} available — see Garage`, 5000);
+      $('getUpd').onclick = e => { e.preventDefault(); e.stopPropagation(); Browser.open({ url: asset.browser_download_url }); };
+      if (!manual) toast(`Update ${rel.tag_name} available — see Settings`, 5000);
     } else if (manual) $('updNote').textContent = 'You have the latest version.';
     store.set('bw_upd_checked', Date.now());
   } catch { if (manual) $('updNote').textContent = "Couldn't check for updates — no connection?"; }

@@ -17,19 +17,19 @@
     <span class="bt" id="btDot" title="Bluetooth">ᛒ</span>
   </header>
 
-  <!-- BATTERY TAB -->
+  <!-- BATTERY TAB (home, like Ancel's) -->
   <section class="view" id="v-battery">
     <div class="hero">
       <div class="heroCol">
-        <div class="pack"><div class="packFill" id="packFill"></div><div class="flow" id="packFlow"><svg viewBox="0 0 24 24"><path d="M12 3v15m0 0-6.5-6.5M12 18l6.5-6.5"/></svg></div></div>
+        <div class="pack3d"><div class="pack"><div class="packFill" id="packFill"></div><div class="flow" id="packFlow"><svg viewBox="0 0 24 28"><path d="M12 2v21m0 0-8.5-8.5M12 23l8.5-8.5"/></svg></div></div></div>
         <div class="heroState" id="starterState">—</div>
         <div class="heroPct" id="starterPctWrap" style="color:var(--accent)"><span id="starterPct">—</span><small>%</small></div>
         <div class="heroLbl">Starter</div>
       </div>
       <div class="heroCol">
         <div class="carbat">
-          <i class="post neg"></i><i class="post pos"></i>
-          <div class="carBody"><div class="carFill" id="carFill"></div><div class="flow" id="carFlow"><svg viewBox="0 0 24 24"><path d="M12 3v15m0 0-6.5-6.5M12 18l6.5-6.5"/></svg></div></div>
+          <i class="post neg"></i><i class="post pos"></i><i class="lid"></i>
+          <div class="carBody"><div class="carFill" id="carFill"></div><div class="flow" id="carFlow"><svg viewBox="0 0 24 28"><path d="M12 2v21m0 0-8.5-8.5M12 23l8.5-8.5"/></svg></div></div><i class="foot"></i>
         </div>
         <div class="heroState" id="carState">—</div>
         <div class="heroPct" id="carPctWrap"><span id="carPct">—</span><small>%</small></div>
@@ -38,103 +38,143 @@
     </div>
     <div class="note" id="carNote"></div>
 
-    <div class="grid2">
-      <div class="tile"><div class="lbl">Battery voltage</div><div class="val volt" id="carVolt">—</div></div>
-      <div class="tile"><div class="lbl">Confidence</div><div class="val" id="conf">—</div></div>
-      <div class="tile"><div class="lbl">Starter voltage</div><div class="val volt" id="stVolt">—</div></div>
-      <div class="tile"><div class="lbl">Under hood</div><div class="val temp" id="temp">—</div></div>
-    </div>
-    <div class="row"><button class="btn2 forceBtn" id="forceBtn">⚡ Force Start</button>
-    </div>
-    <div class="ancel">Ancel's estimate <b id="ancelPct">—</b></div>
-
-    <div class="card">
-      <div class="cardHead">
-        <span id="chartTitle">Car battery</span>
-        <div class="seg sm" id="metricSeg"><button data-m="soc" class="on">SoC</button><button data-m="volt">Voltage</button></div>
-        <button class="icon" id="fsBtn" aria-label="Full screen">⤢</button>
+    <div class="sec">
+      <div class="secHead"><span><i class="ic">▣</i> Starter</span><button class="detail" id="toStarter">Detail ›</button></div>
+      <div class="g3">
+        <div class="gt c-soc"><div class="lbl">SoC</div><div class="v" id="bStPct">—</div><div class="gi">▤</div></div>
+        <div class="gt c-volt"><div class="lbl">Voltage</div><div class="v" id="stVolt">—</div><div class="gi">Ⓤ</div></div>
+        <div class="gt c-temp"><div class="lbl">Temperature</div><div class="v" id="temp">—</div><div class="gi">🌡︎</div></div>
       </div>
-      <div class="seg sm" id="rangeSeg"><button data-r="1">1 day</button><button data-r="3">3 days</button><button data-r="5" class="on">5 days</button><button data-r="14">14 days</button></div>
-      <canvas id="chart" data-h="190"></canvas>
-      <div class="small" id="chartNote"></div>
     </div>
 
-    <div class="card hide" id="lastTripCard"><div class="cardHead"><span>Last trip</span></div><div id="lastTrip"></div></div>
-  </section>
+    <div class="sec">
+      <div class="secHead"><span><i class="ic" style="color:var(--good)">▬</i> Car battery</span><span class="small">Ancel says <b id="ancelPct">—</b></span></div>
+      <div class="g3">
+        <div class="gt" id="carSocTile"><div class="lbl">SoC</div><div class="v" id="carSoc2">—</div><div class="gi">▤</div></div>
+        <div class="gt c-volt"><div class="lbl">Voltage</div><div class="v" id="carVolt">—</div><div class="gi">Ⓤ</div></div>
+        <div class="gt c-conf"><div class="lbl">Confidence</div><div class="v" id="conf">—</div><div class="gi">✓</div></div>
+      </div>
+    </div>
 
-  <!-- DRIVE TAB -->
-  <section class="view hide" id="v-drive">
-    <div class="card drive">
-      <div class="cardHead"><span>Drive mode</span><button class="pillBtn" id="wakeBtn">☀ Keep screen on</button></div>
-      <div class="bigVolt" id="driveVolt">—</div>
+    <div class="sec hide" id="driveSec">
+      <div class="secHead"><span><i class="ic" style="color:var(--volt)">⚡</i> Charging system · <b id="driveVolt">—</b></span><button class="pillBtn" id="wakeBtn">☀ Keep screen on</button></div>
       <div class="center"><span class="pill" id="modePill">Engine off</span></div>
-      <div class="small center" id="modeNote">Start the engine to see the charging system live.</div>
-      <canvas id="liveChart" data-h="140"></canvas>
+      <div class="small center" id="modeNote"></div>
+      <canvas id="liveChart" data-h="120"></canvas>
       <div class="small">Last 15 minutes. Dashed lines: 13.3 V charging, 14.0 V fast charging.</div>
       <div id="tripNow"></div>
       <div class="row"><button class="btn2" id="glanceBtn">⛶ Open drive screen</button></div>
+      <div class="small center" id="wakeNote"></div>
     </div>
-    <div class="small center" id="wakeNote"></div>
+
+    <div class="sec" id="homeCrankSec">
+      <div class="secHead tapHead" id="toCranks"><span><i class="ic" style="color:var(--temp)">📈</i> Last cranking data</span><span class="muted">›</span></div>
+      <div class="legend"><span><i style="background:#38bdf8"></i>Battery voltage</span><span><i style="background:#ffa53d"></i>Starter current</span></div>
+      <canvas id="homeCrank" data-h="150"></canvas>
+      <div class="small" id="homeCrankNote">Recorded starts load from the starter after it connects.</div>
+    </div>
+  </section>
+
+  <!-- STARTER TAB -->
+  <section class="view hide" id="v-starter">
+    <div class="sHero">
+      <div class="pack3d big"><div class="pack"><div class="packFill" id="sPackFill"></div><div class="flow" id="sFlow"><svg viewBox="0 0 24 28"><path d="M12 2v21m0 0-8.5-8.5M12 23l8.5-8.5"/></svg></div></div></div>
+      <div><div class="heroState" id="sState">—</div><div class="heroPct big" id="sPctWrap" style="color:var(--accent)"><span id="sPct">—</span><small>%</small></div></div>
+    </div>
+    <div class="sec">
+      <div class="secHead"><span><i class="ic">▣</i> Starter</span></div>
+      <div class="g3">
+        <div class="gt c-soc"><div class="lbl">SoC</div><div class="v" id="sSoc">—</div><div class="gi">▤</div></div>
+        <div class="gt c-volt"><div class="lbl">Voltage</div><div class="v" id="sVolt">—</div><div class="gi">Ⓤ</div></div>
+        <div class="gt c-temp"><div class="lbl">Temperature</div><div class="v" id="sTemp">—</div><div class="gi">🌡︎</div></div>
+      </div>
+      <div class="g2" style="margin-top:8px">
+        <div class="gt c-good tapHead" id="sLastTile"><div class="lbl">Last discharge current ›</div><div class="v" id="sLastA">—</div></div>
+        <div class="gt c-blue"><div class="lbl">Starts recorded</div><div class="v" id="sStarts">—</div></div>
+      </div>
+    </div>
+    <div class="sec">
+      <div class="secHead"><span><i class="ic" style="color:var(--warn)">⚡</i> Forced start</span></div>
+      <div class="engine">⚙</div>
+      <div class="small center">Try Forced Start when the truck won't start.</div>
+      <button class="btnGrad wide" id="forceBtn">Forced Start</button>
+    </div>
   </section>
 
   <!-- HISTORY TAB -->
   <section class="view hide" id="v-history">
-    <div class="card">
-      <div class="cardHead"><span>Battery health</span><span class="small" id="ageText"></span></div>
+    <div class="sec">
+      <div class="secHead">
+        <span id="chartTitle">Car battery</span>
+        <button class="icon" id="fsBtn" aria-label="Full screen">⤢</button>
+      </div>
+      <div class="chartCtl">
+        <div class="seg sm" id="metricSeg"><button data-m="soc" class="on">SoC</button><button data-m="volt">Voltage</button></div>
+        <div class="seg sm" id="rangeSeg"><button data-r="1">1d</button><button data-r="3">3d</button><button data-r="5" class="on">5d</button><button data-r="14">14d</button></div>
+      </div>
+      <canvas id="chart" data-h="190"></canvas>
+      <div class="small" id="chartNote"></div>
+    </div>
+
+    <div class="sec hide" id="crankCard">
+      <div class="secHead"><span>Engine start · <span id="crankWhen"></span></span><span id="crankVerdict"></span></div>
+      <div class="legend"><span><i style="background:#38bdf8"></i>Battery voltage</span><span><i style="background:#ffa53d"></i>Starter current</span></div>
+      <canvas id="crankChart" data-h="170"></canvas>
+      <div class="small">Recorded by the starter in 10 ms steps. A healthy start stays above 9.6 V.</div>
+    </div>
+    <div id="crankList"></div>
+
+    <div class="sec">
+      <div class="secHead"><span>Battery health</span><span class="small" id="ageText"></span></div>
       <div class="gradeRow"><div class="grade" id="grade">—</div><div class="small" id="gradeSum">Connect to load history from the starter.</div></div>
       <div id="reasons"></div>
     </div>
-    <div class="card">
-      <div class="cardHead"><span>Resting voltage each morning</span></div>
+    <div class="sec">
+      <div class="secHead"><span>Resting voltage each morning</span></div>
       <canvas id="dailyChart" data-h="150"></canvas>
       <div class="small">Engine off overnight, around 5 AM. A dropping line means the battery is wearing out or something drains it.</div>
     </div>
-    <div class="card hide" id="crankCard">
-      <div class="cardHead"><span>Last engine start</span><span class="small" id="crankWhen"></span></div>
-      <div class="grid3">
-        <div class="tile"><div class="lbl">Starter current</div><div class="val" id="crankPeak" style="color:#ffa53d">—</div></div>
-        <div class="tile"><div class="lbl">Lowest voltage</div><div class="val" id="crankMin" style="color:#38bdf8">—</div></div>
-        <div class="tile"><div class="lbl">Start</div><div class="val" id="crankVerdict">—</div></div>
-      </div>
-      <canvas id="crankChart" data-h="170"></canvas>
-      <div class="small"><span style="color:#38bdf8">■</span> Battery voltage &nbsp; <span style="color:#ffa53d">■</span> Current from the starter pack. Recorded by the starter, 10 ms steps. A healthy start stays above 9.6 V.</div>
-      <div class="list" id="crankList"></div>
-    </div>
-    <div class="card">
-      <div class="cardHead"><span>Engine starts (from 2-minute history)</span></div>
-      <canvas id="startChart" data-h="140"></canvas>
+    <div class="sec hide" id="lastTripCard"><div class="secHead"><span>Last trip</span></div><div id="lastTrip"></div></div>
+    <div class="sec">
+      <div class="secHead"><span>Engine starts (from 2-minute history)</span></div>
+      <canvas id="startChart" data-h="120"></canvas>
       <div class="list" id="startList"></div>
     </div>
     <button class="btn2 wide" id="syncBtn">Sync history from starter</button>
   </section>
 
-  <!-- GARAGE TAB -->
-  <section class="view hide" id="v-garage">
+  <!-- DEVICES TAB -->
+  <section class="view hide" id="v-devices">
+    <div class="pageTitle">Devices</div>
     <div id="garageList"></div>
-    <button class="btn wide" id="addBtn">+ Add a vehicle</button>
+    <button class="btnGrad wide" id="addBtn">+ Add Device</button>
+  </section>
 
-    <div class="card hide" id="editCard">
-      <div class="cardHead"><span id="editTitle">Vehicle</span><span class="small" id="editSerial"></span></div>
+  <!-- SETTINGS TAB -->
+  <section class="view hide" id="v-settings">
+    <div class="pageTitle">Settings</div>
+    <div class="vehTabs" id="vehTabs"></div>
+    <div class="sec" id="editCard">
+      <div class="secHead"><span id="editTitle">Vehicle</span><span class="small" id="editSerial"></span></div>
       <label class="field"><span>Name</span><input id="nameIn"></label>
       <label class="field"><span>Battery type (on the battery label)</span>
         <select id="typeIn"><option value="flooded">Regular flooded lead-acid</option><option value="efb">EFB</option><option value="agm">AGM</option></select></label>
       <label class="field"><span>Battery installed (month)</span><input id="installIn" type="month"></label>
-      <div class="row"><button class="btn" id="saveBtn">Save</button><button class="btn2" id="cancelEdit">Close</button></div>
+      <div class="row"><button class="btn" id="saveBtn">Save</button></div>
       <button class="btn2 wide danger" id="delBtn">Remove this vehicle</button>
       <div class="confirm hide" id="delConfirm"><b id="delQ"></b>
         <div class="row"><button class="btn2" id="delNo">Cancel</button><button class="btn dangerFill" id="delYes">Remove</button></div></div>
     </div>
-
-    <div class="card">
-      <div class="cardHead"><span>App settings</span></div>
-      <label class="field"><span>Keep screen on automatically while the engine runs</span>
-        <select id="wakeAutoIn"><option value="1">Yes</option><option value="0">No</option></select></label>
-      <label class="field"><span>Open the big drive screen automatically while driving</span>
-        <select id="glanceAutoIn"><option value="1">Yes</option><option value="0">No</option></select></label>
-      <div class="row"><button class="btn2" id="updBtn">Check for update</button></div>
-      <div class="small" id="updNote"></div>
-      <div class="small">Battery Watch <span id="ver"></span> · Read-only: only asks the starters for readings. Created by Jason Chaplinski.</div>
+    <div class="sec">
+      <div class="setRow"><span><b>Keep screen on while driving</b><small>Automatically while the engine runs</small></span>
+        <select id="wakeAutoIn" class="mini"><option value="1">On</option><option value="0">Off</option></select></div>
+      <div class="setRow"><span><b>Big drive screen</b><small>Opens automatically while driving</small></span>
+        <select id="glanceAutoIn" class="mini"><option value="1">On</option><option value="0">Off</option></select></div>
+      <div class="setRow"><span><b>Temperature unit</b></span>
+        <div class="seg sm" id="unitSeg"><button data-u="C">°C</button><button data-u="F">°F</button></div></div>
+      <div class="setRow tapHead" id="updBtn"><span><b>Check for update</b><small id="updNote"></small></span><span class="muted"><span id="ver"></span> ›</span></div>
     </div>
+    <div class="small center">Battery Watch · reads your Ancel starters directly. Created by Jason Chaplinski.</div>
   </section>
 
   <!-- Scan sheet -->
@@ -171,7 +211,7 @@
     <div id="fsReady" class="fBody">
       <p class="fWarn">Use this when the battery is too weak to start the truck. After you Force Start, start the engine right away — you have about 10 seconds. If it still won't start, wait for the pack to refill and try again.</p>
       <div class="fPackRow">
-        <div class="pack"><div class="packFill" id="fPack"></div><div class="flow" id="fFlow"><svg viewBox="0 0 24 24"><path d="M12 3v15m0 0-6.5-6.5M12 18l6.5-6.5"/></svg></div></div>
+        <div class="pack"><div class="packFill" id="fPack"></div><div class="flow" id="fFlow"><svg viewBox="0 0 24 28"><path d="M12 2v21m0 0-8.5-8.5M12 23l8.5-8.5"/></svg></div></div>
         <div><div class="fState" id="fState">—</div><div class="heroPct" style="color:var(--accent)"><span id="fPct">—</span><small>%</small></div><div class="heroLbl">Starter</div></div>
       </div>
       <button class="fHold" id="fHold"><span class="fHoldFill" id="fHoldFill"></span><span class="fHoldTxt" id="fHoldTxt">Hold to Force Start</span></button>
@@ -203,10 +243,11 @@
   <div class="toast hide" id="toast"></div>
 
   <nav class="tabs">
-    <button data-t="battery" class="on"><i>▮</i>Battery</button>
-    <button data-t="drive"><i>◔</i>Drive</button>
-    <button data-t="history"><i>∿</i>History</button>
-    <button data-t="garage"><i>⌂</i>Garage</button>
+    <button data-t="battery" class="on"><i>▤</i>Battery</button>
+    <button data-t="starter"><i>▣</i>Starter</button>
+    <button data-t="history"><i>≣</i>History</button>
+    <button data-t="devices"><i>☰</i>Devices</button>
+    <button data-t="settings"><i>⚙</i>Settings</button>
   </nav>
 </div>
 <script src="app.js"></script>
