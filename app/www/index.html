@@ -8,13 +8,14 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="dimGuard"></div>
 <div id="app">
   <!-- Top bar -->
   <header class="top">
     <span class="model" id="model">—</span>
     <button class="vehicle" id="vehicleBtn"><span id="vehName">Battery Watch</span> <span class="caret">▾</span>
       <small id="vehSub">Add a vehicle to start</small></button>
-    <span class="bt" id="btDot" title="Bluetooth">ᛒ</span>
+    <span class="topR"><button class="sunBtn" id="wakeTopBtn" aria-label="Keep screen on">☀</button><span class="bt" id="btDot" title="Bluetooth">ᛒ</span></span>
   </header>
 
   <!-- BATTERY TAB (home, like Ancel's) -->
@@ -166,8 +167,8 @@
         <div class="row"><button class="btn2" id="delNo">Cancel</button><button class="btn dangerFill" id="delYes">Remove</button></div></div>
     </div>
     <div class="sec">
-      <div class="setRow"><span><b>Keep screen on while driving</b><small>Automatically while the engine runs</small></span>
-        <select id="wakeAutoIn" class="mini"><option value="1">On</option><option value="0">Off</option></select></div>
+      <div class="setRow"><span><b>Keep screen on</b><small id="wakeModeNote">Stops the phone from going to sleep</small></span>
+        <select id="wakeAutoIn" class="mini"><option value="off">Off</option><option value="drive">While driving</option><option value="plug">While phone charging</option><option value="always">Always</option></select></div>
       <div class="setRow"><span><b>Big drive screen</b><small>Opens automatically while driving</small></span>
         <select id="glanceAutoIn" class="mini"><option value="1">On</option><option value="0">Off</option></select></div>
       <div class="setRow"><span><b>Temperature unit</b></span>

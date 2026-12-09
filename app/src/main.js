@@ -2,6 +2,7 @@
 // Read-only: the app only ever sends the starters' own "send readings" and "send history" requests.
 import { BleClient } from '@capacitor-community/bluetooth-le';
 import { KeepAwake } from '@capacitor-community/keep-awake';
+import { Device } from '@capacitor/device';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { Browser } from '@capacitor/browser';
 import { App } from '@capacitor/app';
@@ -401,7 +402,7 @@ function renderSettings() {
   $('vehTabs').querySelectorAll('[data-v]').forEach(b => b.onclick = () => { editing = b.dataset.v; fillEdit(); renderSettings(); });
   $('editCard').classList.toggle('hide', !editing);
   if (editing && $('nameIn').dataset.for !== editing) fillEdit();
-  $('wakeAutoIn').value = store.get('bw_wake_auto', true) ? '1' : '0';
+  $('wakeAutoIn').value = wakeMode();
   $('glanceAutoIn').value = store.get('bw_glance_auto', true) ? '1' : '0';
   document.querySelectorAll('#unitSeg button').forEach(b => b.classList.toggle('on', b.dataset.u === store.get('bw_unit', 'F')));
   $('ver').textContent = 'v' + APP_VERSION;
@@ -432,7 +433,7 @@ $('delYes').onclick = async () => {
   if (current === id) select(devices[0] ? devices[0].id : null);
   editing = null; $('nameIn').dataset.for = ''; toast('Vehicle removed'); render();
 };
-$('wakeAutoIn').onchange = () => { store.set('bw_wake_auto', $('wakeAutoIn').value === '1'); updateWake(); };
+$('wakeAutoIn').onchange = () => { store.set('bw_wake_mode', $('wakeAutoIn').value); updateWake(); };
 $('glanceAutoIn').onchange = () => { store.set('bw_glance_auto', $('glanceAutoIn').value === '1'); glanceForceClose = true; updateGlance(); };
 
 /* ---------- Bluetooth ---------- */
@@ -838,21 +839,38 @@ function tripHtml(t, title) {
     <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)"><span>Fuel-saving ${pc(t.saving)}%</span><span>Charging ${pc(t.charging)}%</span><span>Fast ${pc(t.boost)}%</span></div>
     <div class="small" style="margin-top:6px">Voltage ${t.min.toFixed(2)}–${t.max.toFixed(2)} V</div>`;
 }
-let wakeManual = store.get('bw_wake_manual', false), awake = false, parkedAt = 0;
+let wakeManual = store.get('bw_wake_manual', false), awake = false, parkedAt = 0, phoneCharging = false, lastTouch = Date.now(), guardOn = false;
+const WAKE_NOTES = { off: 'Phone sleeps normally', drive: 'On while the engine runs', plug: 'While driving, or whenever the phone is plugged in', always: 'Whenever the app is open (uses more phone battery)' };
+function wakeMode() { const m = store.get('bw_wake_mode', null); return m || (store.get('bw_wake_auto', true) ? 'plug' : 'off'); }
 function engineRunning() { for (const [id] of conns) { const m = meta(id); if (isRunning(m)) return true; } return false; }
+async function readPhoneCharging() { try { const i = await Device.getBatteryInfo(); if (typeof i.isCharging === 'boolean') phoneCharging = i.isCharging; } catch {} }
+try { navigator.getBattery && navigator.getBattery().then(b => { phoneCharging = b.charging; b.addEventListener('chargingchange', () => { phoneCharging = b.charging; updateWake(); }); }).catch(() => {}); } catch {}
 async function updateWake() {
-  const running = engineRunning();
+  await readPhoneCharging();
+  const running = engineRunning(), mode = wakeMode();
   if (running) parkedAt = 0; else if (!parkedAt) parkedAt = Date.now();
-  const autoWant = store.get('bw_wake_auto', true) && (running || (Object.keys(trips).length && Date.now() - parkedAt < 2 * 60000));
+  const driving = running || (Object.keys(trips).length && Date.now() - parkedAt < 2 * 60000);
+  const autoWant = mode === 'always' || (mode !== 'off' && driving) || (mode === 'plug' && phoneCharging);
   const want = wakeManual || autoWant;
   try { if (want && !awake) { await KeepAwake.keepAwake(); awake = true; } else if (!want && awake) { await KeepAwake.allowSleep(); awake = false; } } catch {}
+  updateGuard(running);
   renderWake();
 }
+/* burn-in guard: after 10 min parked with the screen held on and no touch, dim it and nudge the layout a few pixels each minute */
+function updateGuard(running) {
+  const on = awake && !running && Date.now() - lastTouch > 10 * 60000;
+  if (on !== guardOn) { guardOn = on; document.body.classList.toggle('guard', on); if (!on) $('app').style.transform = ''; }
+}
+setInterval(() => { if (guardOn) { const r = () => Math.round(Math.random() * 8 - 4); $('app').style.transform = `translate(${r()}px,${r()}px)`; } else updateGuard(engineRunning()); }, 60000);
+['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { lastTouch = Date.now(); if (guardOn) updateGuard(true); }, true));
 function renderWake() {
   const b = $('wakeBtn'); b.textContent = wakeManual ? '☀ Screen on — tap to allow sleep' : '☀ Keep screen on'; b.classList.toggle('on', wakeManual);
-  $('wakeNote').textContent = wakeManual ? 'Screen stays on until you tap the button again.' : awake ? 'Screen stays on automatically while the engine runs.' : store.get('bw_wake_auto', true) ? 'Screen will stay on automatically while the engine runs.' : '';
+  const t = $('wakeTopBtn'); t.classList.toggle('on', wakeManual); t.title = wakeManual ? 'Screen held on. Tap to let it sleep' : 'Tap to keep the screen on';
+  const mode = wakeMode(); if ($('wakeModeNote')) $('wakeModeNote').textContent = WAKE_NOTES[mode];
+  $('wakeNote').textContent = wakeManual ? 'Screen stays on until you tap ☀ again.' : awake ? 'Screen is being kept on (' + WAKE_NOTES[mode].toLowerCase() + ').' : '';
 }
-$('wakeBtn').onclick = () => { wakeManual = !wakeManual; store.set('bw_wake_manual', wakeManual); updateWake(); };
+const toggleWake = () => { wakeManual = !wakeManual; store.set('bw_wake_manual', wakeManual); toast(wakeManual ? 'Screen will stay on' : 'Screen can sleep again'); updateWake(); };
+$('wakeBtn').onclick = toggleWake; $('wakeTopBtn').onclick = toggleWake;
 
 /* ---------- updates (GitHub releases) ---------- */
 const verNum = v => String(v).replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);

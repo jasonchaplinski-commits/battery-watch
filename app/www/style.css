@@ -245,3 +245,10 @@ select.mini{width:auto;padding:7px 10px}
 /* Ancel comparison: quiet pill */
 .ancelChip{font-size:13px;color:#c9d1d9;background:#1c252d;border:1px solid #2c3842;border-radius:999px;padding:3px 10px;white-space:nowrap}
 .ancelChip b{color:#ff8a8f;font-weight:600}
+
+.topR{display:flex;align-items:center;gap:8px}
+.sunBtn{background:#2a3038;border:0;color:#c9d3dd;border-radius:999px;width:32px;height:32px;font-size:16px;line-height:32px;padding:0}
+.sunBtn.on{background:#e0a526;color:#1a1200}
+#dimGuard{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity 2s;z-index:9999}
+body.guard #dimGuard{opacity:.6}
+#app{transition:transform 1s}
