@@ -182,6 +182,7 @@ function drawMain(canvas, d, hOverride) {
     // draw the charge estimate dashed on top instead
     const m = meta(d.id), sess = [...(m.chgHist || []), ...(m.chg ? [{ start: m.chg.start, end: Date.now(), pts: m.chg.pts || [] }] : [])];
     let soc = socSeries(pts, d.type), held = null;
+    if (m.chg && soc.length) soc.push({ t: Date.now(), v: soc[soc.length - 1].v });
     soc = soc.map(p => { const inS = sess.some(x => p.t >= x.start - 4 * 60000 && p.t <= x.end + 2 * HOUR); if (!inS) { held = p.v; return p; } return { t: p.t, v: held ?? p.v }; });
     const overlays = sess.map(x => ({ pts: (x.pts || []).map(q => ({ t: q.t, v: q.e })), color: '#3ddc84', dash: [5, 4] }));
     lineChart(canvas, soc, { yMin: 0, yMax: 100, ticks: [0, 25, 50, 75, 100], tickFmt: v => v + '%', color: '#3ddc84', fill: 'rgba(61,220,132,.15)', xfmt: xf, overlays }, hOverride);
@@ -237,10 +238,10 @@ function renderBattery(d, m, live) {
     $('carVolt').textContent = r.volt.toFixed(2) + 'v'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtT(r.tempC);
     let soc, col, state, dr;
     if (st.charger) {
-      const c = m.chg, mins = Math.round((Date.now() - c.start) / 60000), gain = Math.round(c.est) - c.startSoc;
+      const c = m.chg, mins = Math.round((Date.now() - c.start) / 60000), gain = Math.round(c.est) - c.startSoc, gs = gain >= 0 ? '+' + gain : '−' + Math.abs(gain);
       soc = Math.round(c.est); col = 'var(--good)';
       state = '🔌 On charger · ' + CHG_STAGE[c.stage];
-      setNote(`Charging from ${c.guess ? 'about ' : ''}${c.startSoc}% · about +${gain}% in ${mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' m' : mins + ' min'}`,
+      setNote(`Charging from ${c.guess ? 'about ' : ''}${c.startSoc}% · about ${gs}% in ${mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' m' : mins + ' min'}`,
         `${CHG_STAGE_NOTE[c.stage]} Estimate from your ${chgAmps()} A charger on a ${batAh()} Ah battery (change both in Settings). After you unplug, the app waits for the battery to settle and replaces this with the real rested level.`);
       $('conf').textContent = 'Estimate'; $('conf').style.color = 'var(--warn)';
     } else if (st.charging) {
@@ -285,7 +286,9 @@ function renderBattery(d, m, live) {
   $('carFlow').classList.toggle('on', !!(fresh && st && st.charging && (st.charger || r.volt >= CHARGING_V)));
   { const bar = $('chgBar'), b = $('chgBtn'), drv = fresh && st && st.charging && !st.charger, chg = fresh && st && st.charger;
     bar.classList.toggle('hide', !(drv || chg));
-    b.textContent = chg ? 'Not a charger? The engine is running' : '🔌 Using a plug-in charger? Tap here'; }
+    b.textContent = chg ? 'Not a charger? The engine is running' : '🔌 Using a plug-in charger? Tap here';
+    $('chgFixBtn').classList.toggle('hide', !chg);
+    if (chg) $('chgFixBtn').textContent = `Started at ${m.chg.guess ? 'about ' : ''}${m.chg.startSoc}%? Fix start`; }
   // car battery SoC tile mirrors the big number, colored like Ancel's glowing tiles
   { const pct = $('carPct').textContent, tile = $('carSocTile'), sc = pct === '—' ? null : band(+pct);
     $('carSoc2').textContent = pct === '—' ? '—' : pct + '%';
@@ -336,6 +339,7 @@ function renderChargeCard(d, m) {
   x.fillStyle = '#8a9aa6'; const tf = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   x.fillText(tf(t0), L, H - 4); const s1 = tf(t1); x.fillText(s1, w - R - x.measureText(s1).width, H - 4);
 }
+$('chgFixBtn').onclick = () => { $('chgStartBtn').onclick(); setTimeout(() => $('chgSec').scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); };
 $('chgStartBtn').onclick = () => { const m = meta(current), sess = m.chg || m.chgDone; if (!sess) return; chgEditOpen = true; $('chgStartIn').value = sess.startSoc; $('chgStartV').textContent = sess.startSoc + '%'; render(); };
 $('chgStartIn').oninput = () => { $('chgStartV').textContent = $('chgStartIn').value + '%'; };
 $('chgStartCancel').onclick = () => { chgEditOpen = false; render(); };
