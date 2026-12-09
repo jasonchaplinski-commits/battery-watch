@@ -59,7 +59,7 @@ const chargingCount = (id, now) => (liveBuf[id] || []).filter(p => now - p.t <= 
 const DRAW_DROP = 0.15;
 function powerDraw(id, r, m) {
   if (m.lastCharging && r.t - m.lastCharging < 30 * 60000) return null;   // just parked: that's surface charge fading, not a load
-  if (chargingCount(id, r.t) >= 1) return null;                              // charging voltage in the last 2 min: engine/charger, not a load
+  if (chargingCount(id, r.t) >= 1 || m.chg) return null;                              // charging voltage in the last 2 min: engine/charger, not a load
   const pts = (liveBuf[id] || []).filter(p => r.t - p.t <= 15 * 60000 && p.v < RUN_V);
   if (pts.length < 3) return null;
   const top = pts.reduce((a, p) => p.v > a.v ? p : a);
@@ -110,6 +110,7 @@ const band = soc => soc >= 80 ? { label: '✓ Healthy', short: 'Healthy', col: '
 const starterCol = pct => pct >= 60 ? 'var(--good)' : pct >= 30 ? 'var(--warn)' : 'var(--bad)';
 function batteryState(d, m) {
   const r = m.last; if (!r) return null;
+  if (m.chg) return { charging: true, charger: true };
   if (r.volt >= RUN_V || isRunning(m)) return { charging: true };
   const soc = socFromVolt(r.volt, d.type), since = Date.now() - (m.lastCharging || 0);
   let conf, note;
@@ -218,7 +219,14 @@ function renderBattery(d, m, live) {
   else {
     $('carVolt').textContent = r.volt.toFixed(2) + 'v'; $('ancelPct').textContent = r.ancelPct + '%'; $('temp').textContent = fmtT(r.tempC);
     let soc, col, state, dr;
-    if (st.charging) {
+    if (st.charger) {
+      const c = m.chg, mins = Math.round((Date.now() - c.start) / 60000), gain = Math.round(c.est) - c.startSoc;
+      soc = Math.round(c.est); col = 'var(--good)';
+      state = '🔌 On charger · ' + CHG_STAGE[c.stage];
+      setNote(`Charging from ${c.startSoc}% · about +${gain}% in ${mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' m' : mins + ' min'}`,
+        `${CHG_STAGE_NOTE[c.stage]} Estimate from your ${chgAmps()} A charger on a ${batAh()} Ah battery (change both in Settings). After you unplug, the app waits for the battery to settle and replaces this with the real rested level.`);
+      $('conf').textContent = 'Estimate'; $('conf').style.color = 'var(--warn)';
+    } else if (st.charging) {
       const rests = morningRest(histSeries(loadHist(d.id))), lr = rests[rests.length - 1];
       soc = restedSoc(d); col = null;
       const trn = trips[d.id]; if (soc != null && trn && trn.startSoc != null) soc = Math.round(trn.startSoc + trn.gain);
@@ -230,6 +238,12 @@ function renderBattery(d, m, live) {
       soc = socFromVolt(dr.before, d.type); col = 'var(--warn)'; state = '⚠ Power draw';
       setNote('Something is drawing power', `Voltage fell ${dr.drop.toFixed(2)} V in the last ${Math.max(1, Math.round((r.t - dr.since) / 60000))} min — door open, lights, truck waking up, or the starter refilling itself. Showing the level from before the drop; it reads right again once things go quiet.`);
       $('conf').textContent = 'Low'; $('conf').style.color = 'var(--bad)';
+    } else if (m.chgDone && st.conf !== 'High' && Date.now() - m.chgDone.end < 8 * HOUR) {
+      const cd = m.chgDone, left = Math.max(5, Math.round((2 * HOUR - (Date.now() - cd.end)) / 60000));
+      soc = cd.soc; col = null; state = '🔌 Charged · settling';
+      setNote(`Settling after the charger. Real % in about ${left >= 60 ? Math.round(left / 60 * 10) / 10 + ' h' : left + ' min'}`,
+        `Charged from ${cd.startSoc}% to about ${cd.soc}% (estimate). Right after charging, extra charge sits on the surface and makes the voltage read high. Once it fades, the app takes a real rested reading and replaces the estimate.`);
+      $('conf').textContent = 'Settling'; $('conf').style.color = 'var(--muted)';
     } else {
       soc = st.soc; const b = band(soc); col = b.col;
       state = b.label + (st.conf === 'High' ? ' · rested' : '');
@@ -251,7 +265,10 @@ function renderBattery(d, m, live) {
   }
   const fresh = live && r && Date.now() - r.t < 60000;
   $('packFlow').classList.toggle('on', !!(fresh && r.starterPct != null && starterCharge(d.id, r)));
-  $('carFlow').classList.toggle('on', !!(fresh && st && st.charging && r.volt >= CHARGING_V));
+  $('carFlow').classList.toggle('on', !!(fresh && st && st.charging && (st.charger || r.volt >= CHARGING_V)));
+  { const bar = $('chgBar'), b = $('chgBtn'), drv = fresh && st && st.charging && !st.charger, chg = fresh && st && st.charger;
+    bar.classList.toggle('hide', !(drv || chg));
+    b.textContent = chg ? 'Not a charger? The engine is running' : '🔌 Using a plug-in charger? Tap here'; }
   // car battery SoC tile mirrors the big number, colored like Ancel's glowing tiles
   { const pct = $('carPct').textContent, tile = $('carSocTile'), sc = pct === '—' ? null : band(+pct);
     $('carSoc2').textContent = pct === '—' ? '—' : pct + '%';
@@ -281,7 +298,7 @@ function renderStarter(d, m, live) {
   $('sPackFill').style.height = r.starterPct + '%';
   $('sState').textContent = stale ? '○ Last seen ' + ago(r.t) : starterState(d.id, r);
   $('sSoc').textContent = r.starterPct + '%'; $('sVolt').textContent = r.starterVolt.toFixed(2) + 'v'; $('sTemp').textContent = fmtT(r.tempC);
-  const cr = m.cranks || [];
+  const cr = realCranks(m);
   $('sLastA').textContent = cr.length && cr[cr.length - 1].peakA != null ? cr[cr.length - 1].peakA + 'A' : '—';
   $('sStarts').textContent = cr.length || '—';
   $('sFlow').classList.toggle('on', !!(!stale && Date.now() - r.t < 60000 && starterCharge(d.id, r)));
@@ -338,24 +355,28 @@ function renderHistory(d, m) {
 }
 
 let crankSel = null;
+// The starter logs a "start" when charger clamps go on the battery. A start that a charger session
+// began right after (and no drive) is shown as the hookup, not as an engine start.
+const isHookup = (m, r) => [...(m.chgLog || []), ...(m.chg ? [{ start: m.chg.start }] : [])].some(s => s.start - r.t >= -2 * 60000 && s.start - r.t <= 8 * 60000);
+const realCranks = m => (m.cranks || []).filter(r => !isHookup(m, r));
 function renderCranks(d, m) {
   const list = m.cranks || [];
   $('crankCard').classList.toggle('hide', !list.length);
   if (!list.length) return;
   const sel = list.find(r => r.t === crankSel) || list[list.length - 1];
   $('crankWhen').textContent = fmtDT(sel.t);
-  const ok = sel.minV >= 9.6;
-  $('crankVerdict').textContent = ok ? '✓ Strong' : '! Weak'; $('crankVerdict').style.color = ok ? 'var(--good)' : 'var(--warn)';
+  const ok = sel.minV >= 9.6, hk = isHookup(m, sel);
+  $('crankVerdict').textContent = hk ? '🔌 Charger hooked up' : ok ? '✓ Strong' : '! Weak'; $('crankVerdict').style.color = hk ? 'var(--muted)' : ok ? 'var(--good)' : 'var(--warn)';
   drawCrank($('crankChart'), sel);
   $('crankList').innerHTML = list.slice().reverse().map(r => `<div class="crankItem${r.t === sel.t ? ' sel' : ''}" data-t="${r.t}">
-    <div class="secHead"><span>${fmtDT(r.t)}</span><span style="color:${r.minV >= 9.6 ? 'var(--good)' : 'var(--warn)'}">${r.minV >= 9.6 ? '✓ Strong' : '! Weak'} ›</span></div>
+    <div class="secHead"><span>${fmtDT(r.t)}</span><span style="color:${isHookup(m, r) ? 'var(--muted)' : r.minV >= 9.6 ? 'var(--good)' : 'var(--warn)'}">${isHookup(m, r) ? '🔌 Charger hooked up' : r.minV >= 9.6 ? '✓ Strong' : '! Weak'} ›</span></div>
     <div class="g3"><div class="gt c-good"><div class="lbl">Discharge current</div><div class="v">${r.peakA != null ? r.peakA + 'A' : '—'}</div></div>
     <div class="gt c-temp"><div class="lbl">Lowest dip</div><div class="v">${r.minV.toFixed(2)}v</div></div>
     <div class="gt c-volt"><div class="lbl">Cranking voltage</div><div class="v">${r.crankV != null ? r.crankV.toFixed(2) + 'v' : '—'}</div></div></div></div>`).join('');
   $('crankList').querySelectorAll('[data-t]').forEach(el => el.onclick = () => { crankSel = +el.dataset.t; render(); window.scrollTo({ top: $('crankCard').offsetTop - 70, behavior: 'smooth' }); });
 }
 function renderHomeCrank(d, m) {
-  const list = (m && m.cranks) || [], sel = list[list.length - 1];
+  const list = m ? realCranks(m) : [], sel = list[list.length - 1];
   if (!sel) { setupCanvas($('homeCrank')); $('homeCrankNote').textContent = 'Recorded starts load from the starter after it connects.'; return; }
   drawCrank($('homeCrank'), sel);
   $('homeCrankNote').textContent = `${fmtDT(sel.t)} · ${sel.peakA != null ? sel.peakA + ' A · ' : ''}lowest ${sel.minV.toFixed(2)} V · ${sel.minV >= 9.6 ? 'strong start' : 'weak start'}`;
@@ -405,6 +426,7 @@ function renderSettings() {
   $('wakeAutoIn').value = wakeMode();
   $('glanceAutoIn').value = store.get('bw_glance_auto', true) ? '1' : '0';
   document.querySelectorAll('#unitSeg button').forEach(b => b.classList.toggle('on', b.dataset.u === store.get('bw_unit', 'F')));
+  $('chgAmpsIn').value = String(chgAmps()); $('batAhIn').value = String(batAh());
   $('ver').textContent = 'v' + APP_VERSION;
 }
 function fillEdit() {
@@ -414,6 +436,20 @@ function fillEdit() {
   $('delConfirm').classList.add('hide'); $('delBtn').classList.remove('hide');
 }
 document.querySelectorAll('#unitSeg button').forEach(b => b.onclick = () => { store.set('bw_unit', b.dataset.u); render(); });
+$('chgAmpsIn').onchange = () => { store.set('bw_chg_amps', +$('chgAmpsIn').value); render(); };
+$('batAhIn').onchange = () => { store.set('bw_bat_ah', +$('batAhIn').value); render(); };
+$('chgBtn').onclick = () => {
+  const id = current, m = meta(id); if (!m.last) return;
+  if (m.chg) {                       // it's the engine after all
+    m.chgLog = (m.chgLog || []).filter(x => x.start !== m.chg.start); m.chg = null; m.chgVeto = true; m.lastCharging = Date.now();
+    toast('OK, treating it as the engine running');
+  } else {                           // a drive that is really a charger
+    const tr = trips[id]; startCharger(id, m, Date.now(), { manual: true, start: tr ? tr.start : Date.now(), startSoc: tr ? tr.startSoc : null });
+    delete trips[id]; m.lastCharging = 0; m.chgVeto = false;
+    toast('Charger mode on. Set your charger amps in Settings');
+  }
+  saveMeta(id, m); updateWake(); render();
+};
 $('toStarter').onclick = () => { tab = 'starter'; render(); window.scrollTo(0, 0); };
 $('toCranks').onclick = () => { tab = 'history'; render(); setTimeout(() => { const c = $('crankCard'); if (!c.classList.contains('hide')) window.scrollTo({ top: c.offsetTop - 70, behavior: 'smooth' }); }, 50); };
 $('sLastTile').onclick = $('toCranks').onclick;
@@ -449,14 +485,79 @@ async function ensureBle() {
   return true;
 }
 
+/* ---------- plug-in battery charger ----------
+   A parked battery's voltage never climbs by itself. When it rises steadily (no jumps, no Nissan
+   smart-charging flips, under 14 V) it's a charger, not the alternator. Voltage can't give the % while a
+   charger is pushing, so the level is estimated from the charger's amps and time, capped by the
+   charger's stage (bulk → absorption → float), and confirmed by a real rested reading afterwards. */
+const CHG_EFF = 0.85, ABSORB_V = 14.1;
+const chgAmps = () => +store.get('bw_chg_amps', 10), batAh = () => +store.get('bw_bat_ah', 60);
+const CHG_STAGE = { bulk: 'Bulk', absorb: 'Absorption', float: 'Float' };
+const CHG_STAGE_NOTE = { bulk: 'Charger is pushing its full current. The battery takes charge fast in this stage, up to about 80%.',
+  absorb: 'Charger is holding a high voltage while the current tapers off. Roughly 80–95%.',
+  float: 'Charger dropped to a maintenance voltage: it considers the battery full.' };
+function startCharger(id, m, now, opts = {}) {
+  const d = dev(id), start = opts.start || now;
+  // level just before the charger went on: the lowest reading in the 30 min before it, if no drive in the 2 h before that
+  const prevRun = m.lastTrip ? m.lastTrip.end : 0;
+  const pre = [...(liveBuf[id] || []), ...histSeries(loadHist(id))].filter(p => p.t <= start + 60000 && start - p.t <= 30 * 60000 && p.v > 10 && p.v < RUN_V);
+  let soc = null;
+  if (pre.length >= 2 && start - prevRun > 2 * HOUR) soc = socFromVolt(Math.min(...pre.map(p => p.v)), d ? d.type : undefined);
+  if (soc == null) soc = opts.startSoc ?? (m.chgDone && m.chgDone.soc) ?? (d && restedSoc(d)) ?? (m.lastShown && m.lastShown.soc) ?? 70;
+  m.chg = { start, lastT: now, startSoc: soc, est: soc, peak: 0, stage: 'bulk', manual: !!opts.manual };
+  m.chgLog = (m.chgLog || []).concat({ start }).slice(-20);
+  // catch up the time already spent on the charger (switched on by hand after it was mistaken for a drive)
+  if (now - start > 60000) m.chg.est = Math.min(85, soc + chgAmps() * CHG_EFF * ((now - start) / HOUR) / batAh() * 100);
+}
+function endCharger(m, t) {
+  const c = m.chg; if (!c) return;
+  m.chgDone = { start: c.start, end: t, startSoc: c.startSoc, soc: Math.round(c.est) };
+  const lg = m.chgLog && m.chgLog[m.chgLog.length - 1]; if (lg && lg.start === c.start) lg.end = t;
+  m.lastCharging = t;           // surface charge: rested reading only after 2 h, like after a drive
+  m.chg = null;
+}
+function trackCharger(id, r, m) {
+  const now = r.t, buf = (liveBuf[id] || []).concat({ t: now, v: r.volt });
+  const c = m.chg;
+  if (c) {
+    if (now - c.lastT > 30 * 60000 && r.volt < RUN_V) { endCharger(m, c.lastT); return false; }   // app was away; charger long gone
+    const dt = Math.min(15000, now - c.lastT); c.lastT = now;
+    if (!c.manual) {   // turned out to be the engine: Nissan smart charging flips 0.3 V+ every few seconds
+      const w = buf.filter(p => now - p.t <= 120000); let flips = 0;
+      for (let i = 1; i < w.length; i++) if (Math.abs(w[i].v - w[i - 1].v) >= 0.3) flips++;
+      if (flips >= 3) { m.chgLog = (m.chgLog || []).filter(x => x.start !== c.start); m.chg = null; m.chgVeto = true; return false; }
+    }
+    // unplugged: voltage falling steadily for 4 min and back under 13 V
+    const w4 = buf.filter(p => now - p.t <= 4 * 60000);
+    if (r.volt < RUN_V && w4.length >= 6 && w4[0].t <= now - 3 * 60000 && w4[0].v - r.volt >= 0.08 && w4.every((p, i) => !i || p.v <= w4[i - 1].v + 0.02)) {
+      endCharger(m, w4[0].t); return false;
+    }
+    c.peak = Math.max(c.peak, r.volt);
+    if (c.stage !== 'float') c.stage = r.volt >= ABSORB_V ? 'absorb' : (c.peak >= ABSORB_V && r.volt <= c.peak - 0.4 && r.volt >= 12.9) ? 'float' : c.stage === 'absorb' ? 'absorb' : 'bulk';
+    let g = chgAmps() * CHG_EFF * (dt / HOUR) / batAh() * 100;
+    if (c.stage === 'bulk') { if (c.est < 85) c.est = Math.min(85, c.est + g); }
+    else if (c.stage === 'absorb') c.est = Math.min(99, c.est + g * Math.max(0.1, (100 - c.est) / 20));
+    else c.est = Math.min(100, Math.max(c.est, 97) + dt / (30 * 60000));
+    return true;
+  }
+  if (m.chgVeto) { if (!isRunning(m) && !trips[id] && r.volt < 12.9) m.chgVeto = false; return false; }
+  if (isRunning(m) || trips[id] || r.volt < 12.7 || r.volt >= ABSORB_V) return false;
+  const w = buf.filter(p => now - p.t <= 10 * 60000);
+  if (w.length < 6) return false;
+  const lo = Math.min(...w.map(p => p.v)), tail = w.slice(-4);
+  let step = 0; for (let i = 1; i < tail.length; i++) step = Math.max(step, Math.abs(tail[i].v - tail[i - 1].v));
+  if (r.volt - lo >= 0.15 && step < 0.1 && tail[tail.length - 1].v >= tail[0].v - 0.01) { startCharger(id, m, now); return true; }
+  return false;
+}
 function onReading(id, r) {
   const m = meta(id); r.t = Date.now(); m.last = r;
-  if (r.volt >= RUN_V && (isRunning(m) || chargingCount(id, r.t) >= 3)) m.lastCharging = r.t;   // this reading makes 4
+  const onCharger = trackCharger(id, r, m);
+  if (!onCharger && r.volt >= RUN_V && (isRunning(m) || chargingCount(id, r.t) >= 3)) m.lastCharging = r.t;   // this reading makes 4
   if (r.tempC != null && (m.maxTemp == null || r.tempC > m.maxTemp)) m.maxTemp = r.tempC;
   trackTrip(id, r, m); saveMeta(id, m);
   (liveBuf[id] = liveBuf[id] || []).push({ t: r.t, v: r.volt, sv: r.starterVolt, sp: r.starterPct });
   if (liveBuf[id].length > 400) liveBuf[id].splice(0, liveBuf[id].length - 400);
-  { const d = dev(id); if (d) { const st = batteryState(d, m); if (st && !st.charging) { calibrateGain(d, m, st); if (st.conf === 'High') { m.restSoc = { soc: st.soc, t: r.t }; saveMeta(id, m); } } } }
+  { const d = dev(id); if (d) { const st = batteryState(d, m); if (st && !st.charging) { calibrateGain(d, m, st); if (st.conf === 'High') { m.restSoc = { soc: st.soc, t: r.t }; m.chgDone = null; saveMeta(id, m); } } } }
   if (id === current) { updateGlance(); renderForce(); }
   if (id === current || tab === 'devices') render();
 }
@@ -713,7 +814,7 @@ function trackTrip(id, r, m) {
       tr.end = m.lastCharging || tr.lastT; tr.dur = tr.end - tr.start;
       if (tr.dur > 3 * 60000) m.lastTrip = { start: tr.start, end: tr.end, dur: tr.dur, saving: tr.saving, charging: tr.charging, boost: tr.boost, min: tr.min, max: tr.max,
         startSoc: tr.startSoc, gain: tr.gain, k: m.gainK || 1, cal: false };
-      delete trips[id];
+      delete trips[id]; m.chgVeto = false;
     }
   }
   updateWake();

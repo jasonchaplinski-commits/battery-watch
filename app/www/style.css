@@ -252,3 +252,6 @@ select.mini{width:auto;padding:7px 10px}
 #dimGuard{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity 2s;z-index:9999}
 body.guard #dimGuard{opacity:.6}
 #app{transition:transform 1s}
+
+.pillBtn.sm{font-size:12px;padding:5px 11px;color:var(--muted)}
+#chgBar{margin:-6px 0 10px}
