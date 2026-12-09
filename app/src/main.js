@@ -35,6 +35,10 @@ const saveMeta = (id, m) => store.set('bw_meta_' + id, m);
 const loadHist = id => store.get('bw_hist_' + id, null);
 const saveHist = (id, h) => store.set('bw_hist_' + id, h);
 const dev = id => devices.find(d => d.id === id);
+// alert settings (declared early: the Settings controls are wired up at load time)
+const AL_DEF = { low: true, full: true, chgdone: true, weak: true, draw: true, starter: true };
+const alOn = k => store.get('bw_al_' + k, AL_DEF[k]);
+const alLo = () => +store.get('bw_al_lo', 50), alHi = () => +store.get('bw_al_hi', 90);
 const serial = id => id.replace(/:/g, '');
 
 /* ---------- helpers ---------- */
@@ -561,9 +565,6 @@ function trackCharger(id, r, m) {
   return false;
 }
 /* ---------- alerts (phone notifications) ---------- */
-const AL_DEF = { low: true, full: true, chgdone: true, weak: true, draw: true, starter: true };
-const alOn = k => store.get('bw_al_' + k, AL_DEF[k]);
-const alLo = () => +store.get('bw_al_lo', 50), alHi = () => +store.get('bw_al_hi', 90);
 let notifyReady = null;
 async function notifySetup() {
   if (notifyReady) return notifyReady;
