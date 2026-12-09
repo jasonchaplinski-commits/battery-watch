@@ -175,14 +175,18 @@ function lineChart(c, pts, o = {}, hOverride) {
   for (let i = 0; i < n; i++) { const t = t0 + (t1 - t0) * i / (n - 1), s = f(t), px = X(t) - (i === n - 1 ? x.measureText(s).width : i ? x.measureText(s).width / 2 : 0); x.fillText(s, px, h - 5); }
 }
 function drawMain(canvas, d, hOverride) {
-  const h = loadHist(d.id), s = histSeries(h), cutoff = (h ? h.t0 : Date.now()) - range * DAY, pts = s.filter(p => p.t >= cutoff);
+  const h = loadHist(d.id), s = histSeries(h);
+  // live readings since the last history sync, one point per 2 minutes like the starter's own log, so the chart runs to now
+  const lastT = s.length ? s[s.length - 1].t : 0, live = [];
+  (liveBuf[d.id] || []).forEach(p => { if (p.t > lastT + 60000 && (!live.length || p.t - live[live.length - 1].t >= 2 * 60000)) live.push({ t: p.t, v: p.v }); });
+  const all = s.concat(live), cutoff = (all.length ? all[all.length - 1].t : Date.now()) - range * DAY, pts = all.filter(p => p.t >= cutoff);
   const xf = range <= 1 ? (t => new Date(t).toLocaleTimeString([], { hour: 'numeric' })) : fmtD;
   if (metric === 'soc') {
     // while a plug-in charger is on (and while the battery settles after), voltage isn't a level: hold the line and
     // draw the charge estimate dashed on top instead
     const m = meta(d.id), sess = [...(m.chgHist || []), ...(m.chg ? [{ start: m.chg.start, end: Date.now(), pts: m.chg.pts || [] }] : [])];
     let soc = socSeries(pts, d.type), held = null;
-    if (m.chg && soc.length) soc.push({ t: Date.now(), v: soc[soc.length - 1].v });
+    if (m.chg && soc.length && Date.now() - soc[soc.length - 1].t > 60000) soc.push({ t: Date.now(), v: soc[soc.length - 1].v });
     soc = soc.map(p => { const inS = sess.some(x => p.t >= x.start - 4 * 60000 && p.t <= x.end + 2 * HOUR); if (!inS) { held = p.v; return p; } return { t: p.t, v: held ?? p.v }; });
     const overlays = sess.map(x => ({ pts: (x.pts || []).map(q => ({ t: q.t, v: q.e })), color: '#3ddc84', dash: [5, 4] }));
     lineChart(canvas, soc, { yMin: 0, yMax: 100, ticks: [0, 25, 50, 75, 100], tickFmt: v => v + '%', color: '#3ddc84', fill: 'rgba(61,220,132,.15)', xfmt: xf, overlays }, hOverride);
@@ -350,7 +354,7 @@ function renderChartCard(d, m) {
   document.querySelectorAll('#rangeSeg button').forEach(b => b.classList.toggle('on', +b.dataset.r === range));
   $('chartTitle').textContent = 'Car battery';
   const h = drawMain($('chart'), d);
-  $('chartNote').textContent = h ? (metric === 'soc' ? 'Accurate % from resting voltage (held steady while driving). Dashed = estimate while on a charger.' : 'Spikes are drives, flat stretches are parked. Red dots = engine starts.') + ` Synced ${ago(h.synced)}.`
+  $('chartNote').textContent = h ? (metric === 'soc' ? 'Accurate % from resting voltage (held steady while driving). Dashed = estimate while on a charger.' : 'Spikes are drives, flat stretches are parked. Red dots = engine starts.') + ` Live to now · full history synced ${ago(h.synced)}.`
     : 'History loads from the starter after it connects.';
   const lt = m.lastTrip;
   $('lastTripCard').classList.toggle('hide', !lt);
