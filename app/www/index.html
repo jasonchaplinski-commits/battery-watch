@@ -69,6 +69,18 @@
       <div class="small center" id="wakeNote"></div>
     </div>
 
+    <div class="sec hide" id="chgSec">
+      <div class="secHead"><span><i class="ic" style="color:var(--good)">🔌</i> Charge session · <b id="chgWhen">—</b></span><b id="chgRange" style="color:var(--good)"></b></div>
+      <canvas id="chgChart" data-h="160"></canvas>
+      <div class="small"><span style="color:#3ddc84">━</span> rested % &nbsp;<span style="color:#3ddc84">┅</span> estimate while charging &nbsp;<span style="color:#ffd23f">━</span> voltage</div>
+      <div class="small" id="chgAcc"></div>
+      <div class="row"><button class="pillBtn sm" id="chgStartBtn">Started at —</button></div>
+      <div class="hide" id="chgEdit">
+        <div class="small">What was the battery at before the charger went on?</div>
+        <div class="dual"><input type="range" id="chgStartIn" min="5" max="100" step="1"></div>
+        <div class="row"><b id="chgStartV" style="font-size:20px">—</b><button class="btn2" id="chgStartCancel">Cancel</button><button class="btn" id="chgStartSave">Save</button></div>
+      </div>
+    </div>
     <div class="sec" id="homeCrankSec">
       <div class="secHead tapHead" id="toCranks"><span><i class="ic" style="color:var(--temp)">📈</i> Last cranking data</span><span class="muted">›</span></div>
       <div class="legend"><span><i style="background:#38bdf8"></i>Battery voltage</span><span><i style="background:#ffa53d"></i>Starter current</span></div>

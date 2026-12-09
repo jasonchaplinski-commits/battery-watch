@@ -164,6 +164,11 @@ function lineChart(c, pts, o = {}, hOverride) {
   }
   x.strokeStyle = o.color || '#ffd23f'; x.lineWidth = o.lw || 1.6; x.beginPath();
   pts.forEach((p, i) => { const px = X(p.t), py = Y(Math.max(yMin, Math.min(yMax, p.v))); i ? x.lineTo(px, py) : x.moveTo(px, py); }); x.stroke();
+  (o.overlays || []).forEach(ov => {
+    const ps = ov.pts.filter(p => p.t >= t0 && p.t <= t1); if (ps.length < 2) return;
+    x.strokeStyle = ov.color; x.lineWidth = ov.lw || 2; x.setLineDash(ov.dash || []); x.beginPath();
+    ps.forEach((p, i) => { const px = X(p.t), py = Y(Math.max(yMin, Math.min(yMax, p.v))); i ? x.lineTo(px, py) : x.moveTo(px, py); }); x.stroke(); x.setLineDash([]);
+  });
   (o.marks || []).forEach(m => { x.fillStyle = m.c || '#ff5a5f'; x.beginPath(); x.arc(X(m.t), Y(Math.max(yMin, m.v)), 3.5, 0, 7); x.fill(); });
   x.fillStyle = '#8a9aa6'; const f = o.xfmt || fmtD;
   const n = Math.max(2, Math.min(6, Math.floor((w - L) / 90)));
@@ -173,7 +178,13 @@ function drawMain(canvas, d, hOverride) {
   const h = loadHist(d.id), s = histSeries(h), cutoff = (h ? h.t0 : Date.now()) - range * DAY, pts = s.filter(p => p.t >= cutoff);
   const xf = range <= 1 ? (t => new Date(t).toLocaleTimeString([], { hour: 'numeric' })) : fmtD;
   if (metric === 'soc') {
-    lineChart(canvas, socSeries(pts, d.type), { yMin: 0, yMax: 100, ticks: [0, 25, 50, 75, 100], tickFmt: v => v + '%', color: '#3ddc84', fill: 'rgba(61,220,132,.15)', xfmt: xf }, hOverride);
+    // while a plug-in charger is on (and while the battery settles after), voltage isn't a level: hold the line and
+    // draw the charge estimate dashed on top instead
+    const m = meta(d.id), sess = [...(m.chgHist || []), ...(m.chg ? [{ start: m.chg.start, end: Date.now(), pts: m.chg.pts || [] }] : [])];
+    let soc = socSeries(pts, d.type), held = null;
+    soc = soc.map(p => { const inS = sess.some(x => p.t >= x.start - 4 * 60000 && p.t <= x.end + 2 * HOUR); if (!inS) { held = p.v; return p; } return { t: p.t, v: held ?? p.v }; });
+    const overlays = sess.map(x => ({ pts: (x.pts || []).map(q => ({ t: q.t, v: q.e })), color: '#3ddc84', dash: [5, 4] }));
+    lineChart(canvas, soc, { yMin: 0, yMax: 100, ticks: [0, 25, 50, 75, 100], tickFmt: v => v + '%', color: '#3ddc84', fill: 'rgba(61,220,132,.15)', xfmt: xf, overlays }, hOverride);
   } else {
     lineChart(canvas, pts, { yMin: 11, yMax: 15, ticks: [11, 12, 13, 14, 15], tickFmt: v => v + 'V', color: '#ffd23f', fill: 'rgba(255,210,63,.12)', lw: 1.2,
       guides: [{ v: CHARGING_V, c: '#2ad4c6' }], marks: findStarts(pts).map(x => ({ t: x.t, v: x.v })), xfmt: xf }, hOverride);
@@ -193,7 +204,7 @@ function render() {
   $('vehName').textContent = d ? d.name : 'Battery Watch';
   const m = d ? meta(d.id) : null;
   $('vehSub').textContent = !d ? 'Add a vehicle in Devices' : (status[d.id] || (live ? 'Connected · live' : m.last ? 'Last reading ' + ago(m.last.t) : 'Not connected')) ;
-  if (tab === 'battery') { renderBattery(d, m, live); renderDrive(d, m, live); renderHomeCrank(d, m); }
+  if (tab === 'battery') { renderBattery(d, m, live); renderDrive(d, m, live); renderHomeCrank(d, m); if (d) renderChargeCard(d, m); else $('chgSec').classList.add('hide'); }
   if (tab === 'starter') renderStarter(d, m, live);
   if (tab === 'history') { renderChartCard(d, m); renderHistory(d, m); }
   if (tab === 'devices') renderGarage();
@@ -229,7 +240,7 @@ function renderBattery(d, m, live) {
       const c = m.chg, mins = Math.round((Date.now() - c.start) / 60000), gain = Math.round(c.est) - c.startSoc;
       soc = Math.round(c.est); col = 'var(--good)';
       state = '🔌 On charger · ' + CHG_STAGE[c.stage];
-      setNote(`Charging from ${c.startSoc}% · about +${gain}% in ${mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' m' : mins + ' min'}`,
+      setNote(`Charging from ${c.guess ? 'about ' : ''}${c.startSoc}% · about +${gain}% in ${mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' m' : mins + ' min'}`,
         `${CHG_STAGE_NOTE[c.stage]} Estimate from your ${chgAmps()} A charger on a ${batAh()} Ah battery (change both in Settings). After you unplug, the app waits for the battery to settle and replaces this with the real rested level.`);
       $('conf').textContent = 'Estimate'; $('conf').style.color = 'var(--warn)';
     } else if (st.charging) {
@@ -282,13 +293,60 @@ function renderBattery(d, m, live) {
     tile.className = 'gt ' + (!sc ? 'c-conf' : sc.col === 'var(--good)' ? 'c-good' : sc.col === 'var(--warn)' ? 'c-warnT' : 'c-badT'); }
 }
 
+/* ---------- charge session card: the estimate climbing live, voltage, and the charger's stages ---------- */
+let chgEditOpen = false;
+function renderChargeCard(d, m) {
+  const h = m && m.chgHist && m.chgHist[m.chgHist.length - 1];
+  const sess = m && m.chg ? { ...m.chg, end: null, soc: Math.round(m.chg.est) } : (h && Date.now() - (h.restedT || h.end) < 12 * HOUR ? h : null);
+  $('chgSec').classList.toggle('hide', !sess);
+  if (!sess) return;
+  const pts = sess.pts || [], live = !!m.chg;
+  $('chgWhen').textContent = fmtDT(sess.start) + (live ? '' : ' (done)');
+  $('chgRange').textContent = `${sess.guess ? '~' : ''}${sess.startSoc}% → ${sess.rested != null ? sess.rested + '% rested' : Math.round(live ? m.chg.est : sess.soc) + '% est.'}`;
+  const k = chgK(m);
+  $('chgAcc').textContent = sess.rested != null ? `Confirmed by a rested reading: ${sess.rested}% (estimate was ${sess.soc}%).`
+    : `Estimate from ${chgAmps()} A on a ${batAh()} Ah battery${Math.abs(k - 1) > 0.03 ? `, tuned ×${k.toFixed(2)} from your past charges` : ''}. Gets confirmed by a rested reading about 2 h after unplugging.`;
+  $('chgStartBtn').textContent = `Started at ${sess.guess ? 'about ' : ''}${sess.startSoc}% · edit`;
+  $('chgStartBtn').classList.toggle('hide', chgEditOpen || sess.rested != null);
+  $('chgEdit').classList.toggle('hide', !chgEditOpen);
+  // chart
+  const { x, w, h: H } = setupCanvas($('chgChart'));
+  const L = 34, R = 34, T = 8, B = 18;
+  const t0 = sess.start - 10 * 60000, tEnd = live ? Date.now() : (sess.restedT || sess.end), t1 = Math.max(tEnd, sess.start + 60 * 60000);
+  const X = t => L + (t - t0) / (t1 - t0) * (w - L - R), Y = v => T + (100 - v) / 100 * (H - T - B), YV = v => T + (15 - Math.max(11.5, Math.min(15, v))) / 3.5 * (H - T - B);
+  // stage bands
+  const col = { b: 'rgba(47,125,225,.10)', a: 'rgba(224,165,38,.12)', f: 'rgba(61,220,132,.10)' }, nm = { b: 'Bulk', a: 'Absorption', f: 'Float' };
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], bEnd = i + 1 < pts.length ? pts[i + 1].t : (live ? Date.now() : sess.end); if (!a.s) continue;
+    x.fillStyle = col[a.s]; x.fillRect(X(a.t), T, Math.max(1, X(bEnd) - X(a.t)), H - T - B);
+    if (!i || pts[i - 1].s !== a.s) { x.fillStyle = '#8a9aa6'; x.fillText(nm[a.s], X(a.t) + 3, T + 11); }
+  }
+  x.strokeStyle = '#25313b'; x.fillStyle = '#8a9aa6'; x.lineWidth = 1;
+  [25, 50, 75, 100].forEach(v => { x.beginPath(); x.moveTo(L, Y(v)); x.lineTo(w - R, Y(v)); x.stroke(); x.fillText(v + '%', 2, Y(v) + 4); });
+  [12, 13, 14].forEach(v => x.fillText(v + 'V', w - R + 4, YV(v) + 4));
+  // voltage
+  const vp = pts.filter(p => p.v != null); if (live && m.last) vp.push({ t: m.last.t, v: m.last.volt });
+  if (vp.length > 1) { x.strokeStyle = 'rgba(255,210,63,.75)'; x.lineWidth = 1.2; x.beginPath(); vp.forEach((p, i) => i ? x.lineTo(X(p.t), YV(p.v)) : x.moveTo(X(p.t), YV(p.v))); x.stroke(); }
+  // rested level before, solid; estimate, dashed
+  x.strokeStyle = '#3ddc84'; x.lineWidth = 2.4; x.beginPath(); x.moveTo(X(t0), Y(sess.startSoc)); x.lineTo(X(sess.start), Y(sess.startSoc)); x.stroke();
+  const ep = pts.map(p => ({ t: p.t, e: p.e })); if (live) ep.push({ t: Date.now(), e: m.chg.est }); else if (sess.end) ep.push({ t: sess.end, e: sess.soc });
+  x.setLineDash([5, 4]); x.beginPath(); ep.forEach((p, i) => i ? x.lineTo(X(p.t), Y(p.e)) : x.moveTo(X(p.t), Y(p.e))); x.stroke(); x.setLineDash([]);
+  const lst = ep[ep.length - 1]; if (lst) { x.fillStyle = '#3ddc84'; x.beginPath(); x.arc(X(lst.t), Y(lst.e), 4, 0, 7); x.fill(); }
+  if (sess.rested != null && sess.restedT) { x.fillStyle = '#fff'; x.beginPath(); x.arc(X(sess.restedT), Y(sess.rested), 4.5, 0, 7); x.fill(); x.fillText(sess.rested + '% rested', Math.min(X(sess.restedT) - 60, w - R - 70), Y(sess.rested) - 8); }
+  x.fillStyle = '#8a9aa6'; const tf = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  x.fillText(tf(t0), L, H - 4); const s1 = tf(t1); x.fillText(s1, w - R - x.measureText(s1).width, H - 4);
+}
+$('chgStartBtn').onclick = () => { const m = meta(current), sess = m.chg || m.chgDone; if (!sess) return; chgEditOpen = true; $('chgStartIn').value = sess.startSoc; $('chgStartV').textContent = sess.startSoc + '%'; render(); };
+$('chgStartIn').oninput = () => { $('chgStartV').textContent = $('chgStartIn').value + '%'; };
+$('chgStartCancel').onclick = () => { chgEditOpen = false; render(); };
+$('chgStartSave').onclick = () => { const m = meta(current); shiftChargeStart(m, +$('chgStartIn').value); saveMeta(current, m); chgEditOpen = false; toast('Start level updated'); render(); };
 function renderChartCard(d, m) {
   if (!d) return;
   document.querySelectorAll('#metricSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === metric));
   document.querySelectorAll('#rangeSeg button').forEach(b => b.classList.toggle('on', +b.dataset.r === range));
   $('chartTitle').textContent = 'Car battery';
   const h = drawMain($('chart'), d);
-  $('chartNote').textContent = h ? (metric === 'soc' ? 'Accurate % from resting voltage (held steady while driving).' : 'Spikes are drives, flat stretches are parked. Red dots = engine starts.') + ` Synced ${ago(h.synced)}.`
+  $('chartNote').textContent = h ? (metric === 'soc' ? 'Accurate % from resting voltage (held steady while driving). Dashed = estimate while on a charger.' : 'Spikes are drives, flat stretches are parked. Red dots = engine starts.') + ` Synced ${ago(h.synced)}.`
     : 'History loads from the starter after it connects.';
   const lt = m.lastTrip;
   $('lastTripCard').classList.toggle('hide', !lt);
@@ -506,6 +564,29 @@ async function ensureBle() {
    charger is pushing, so the level is estimated from the charger's amps and time, capped by the
    charger's stage (bulk → absorption → float), and confirmed by a real rested reading afterwards. */
 const CHG_EFF = 0.85, ABSORB_V = 14.1;
+// learned correction: each time a charge is followed by a real rested reading, the estimate is nudged toward it
+const chgK = m => (m && m.chgK) || 1;
+const absorbFloor = () => chgAmps() / batAh() > 0.25 ? 70 : 80;
+function calibrateCharge(m, restedSoc) {
+  const h = m.chgHist && m.chgHist[m.chgHist.length - 1];
+  if (!h || h.rested != null) return;
+  h.rested = restedSoc; h.restedT = Date.now();
+  const est = h.soc - h.startSoc, act = restedSoc - h.startSoc;
+  if (h.capped || h.guess || est < 5) return;     // capped by a stage or unsure start: nothing to learn
+  const ratio = Math.min(1.5, Math.max(0.5, act / est));
+  m.chgK = Math.min(1.6, Math.max(0.5, chgK(m) * (0.5 + 0.5 * ratio)));
+}
+function shiftChargeStart(m, newStart) {
+  const c = m.chg || null, cd = m.chgDone, h = m.chgHist && m.chgHist[m.chgHist.length - 1];
+  const target = c || cd; if (!target) return;
+  const delta = newStart - target.startSoc, cap = c ? (c.stage === 'bulk' ? 85 : c.stage === 'absorb' ? 99 : 100) : 100;
+  const fix = v => Math.max(0, Math.min(cap, v + delta));
+  if (c) { c.est = fix(c.est); (c.pts || []).forEach(p => p.e = Math.round(fix(p.e) * 10) / 10); c.startSoc = newStart; c.guess = false; }
+  else {
+    cd.soc = Math.round(fix(cd.soc)); cd.startSoc = newStart;
+    if (h && h.start === cd.start) { h.soc = cd.soc; h.startSoc = newStart; h.guess = false; h.pts.forEach(p => p.e = Math.round(fix(p.e) * 10) / 10); }
+  }
+}
 const chgAmps = () => +store.get('bw_chg_amps', 10), batAh = () => +store.get('bw_bat_ah', 60);
 const CHG_STAGE = { bulk: 'Bulk', absorb: 'Absorption', float: 'Float' };
 const CHG_STAGE_NOTE = { bulk: 'Charger is pushing its full current. The battery takes charge fast in this stage, up to about 80%.',
@@ -516,17 +597,26 @@ function startCharger(id, m, now, opts = {}) {
   // level just before the charger went on: the lowest reading in the 30 min before it, if no drive in the 2 h before that
   const prevRun = m.lastTrip ? m.lastTrip.end : 0;
   const pre = [...(liveBuf[id] || []), ...histSeries(loadHist(id))].filter(p => p.t <= start + 60000 && start - p.t <= 30 * 60000 && p.v > 10 && p.v < RUN_V);
-  let soc = null;
+  let soc = null, guess = false;
   if (pre.length >= 2 && start - prevRun > 2 * HOUR) soc = socFromVolt(Math.min(...pre.map(p => p.v)), d ? d.type : undefined);
-  if (soc == null) soc = opts.startSoc ?? (m.chgDone && m.chgDone.soc) ?? (d && restedSoc(d)) ?? (m.lastShown && m.lastShown.soc) ?? 70;
-  m.chg = { start, lastT: now, startSoc: soc, est: soc, peak: 0, stage: 'bulk', manual: !!opts.manual };
+  if (soc == null) {   // no clean reading right before hookup: best available guess, marked so the screen says "about"
+    guess = true;
+    const lt = m.lastTrip;
+    soc = (lt && start - lt.end < 2 * HOUR && lt.startSoc != null) ? Math.round(lt.startSoc + (lt.gain || 0))
+      : (m.chgDone && m.chgDone.soc) ?? (d && restedSoc(d)) ?? opts.startSoc ?? (m.lastShown && m.lastShown.soc) ?? 70;
+  }
+  soc = Math.max(0, Math.min(100, soc));
+  m.chg = { start, lastT: now, startSoc: soc, est: soc, peak: 0, stage: 'bulk', manual: !!opts.manual, guess, pts: [], absSince: 0 };
   m.chgLog = (m.chgLog || []).concat({ start }).slice(-20);
   // catch up the time already spent on the charger (switched on by hand after it was mistaken for a drive)
-  if (now - start > 60000) m.chg.est = Math.min(85, soc + chgAmps() * CHG_EFF * ((now - start) / HOUR) / batAh() * 100);
+  if (now - start > 60000) m.chg.est = Math.min(85, soc + chgAmps() * CHG_EFF * chgK(m) * ((now - start) / HOUR) / batAh() * 100);
+  m.chg.pts.push({ t: start, e: soc, v: null, s: 'b' });
 }
 function endCharger(m, t) {
   const c = m.chg; if (!c) return;
   m.chgDone = { start: c.start, end: t, startSoc: c.startSoc, soc: Math.round(c.est) };
+  m.chgHist = (m.chgHist || []).concat({ start: c.start, end: t, startSoc: c.startSoc, soc: Math.round(c.est), guess: c.guess,
+    capped: c.stage !== 'bulk' || c.est >= 85, pts: c.pts || [] }).slice(-6);
   const lg = m.chgLog && m.chgLog[m.chgLog.length - 1]; if (lg && lg.start === c.start) lg.end = t;
   m.lastCharging = t;           // surface charge: rested reading only after 2 h, like after a drive
   m.chg = null;
@@ -549,10 +639,19 @@ function trackCharger(id, r, m) {
     }
     c.peak = Math.max(c.peak, r.volt);
     if (c.stage !== 'float') c.stage = r.volt >= ABSORB_V ? 'absorb' : (c.peak >= ABSORB_V && r.volt <= c.peak - 0.4 && r.volt >= 12.9) ? 'float' : c.stage === 'absorb' ? 'absorb' : 'bulk';
-    let g = chgAmps() * CHG_EFF * (dt / HOUR) / batAh() * 100;
+    let g = chgAmps() * CHG_EFF * chgK(m) * (dt / HOUR) / batAh() * 100;
+    c.absSince = c.stage === 'absorb' ? (c.absSince || now) : 0;
     if (c.stage === 'bulk') { if (c.est < 85) c.est = Math.min(85, c.est + g); }
-    else if (c.stage === 'absorb') c.est = Math.min(99, c.est + g * Math.max(0.1, (100 - c.est) / 20));
+    else if (c.stage === 'absorb') {
+      // a smart charger only switches to absorption once the battery is mostly full (about 80%; sooner with a big charger
+      // on a small battery). After 5 steady minutes there, the estimate can't sensibly be lower than that.
+      if (now - c.absSince > 5 * 60000) c.est = Math.max(c.est, absorbFloor());
+      c.est = Math.min(99, c.est + g * Math.max(0.1, (100 - c.est) / 20));
+    }
     else c.est = Math.min(100, Math.max(c.est, 97) + dt / (30 * 60000));
+    c.pts = c.pts || [];
+    const lp = c.pts[c.pts.length - 1];
+    if (!lp || now - lp.t >= 2 * 60000) { c.pts.push({ t: now, e: Math.round(c.est * 10) / 10, v: r.volt, s: c.stage[0] }); if (c.pts.length > 400) c.pts.splice(1, 1); }
     return true;
   }
   if (m.chgVeto) { if (!isRunning(m) && !trips[id] && r.volt < 12.9) m.chgVeto = false; return false; }
@@ -631,7 +730,9 @@ function onReading(id, r) {
   trackTrip(id, r, m); saveMeta(id, m);
   (liveBuf[id] = liveBuf[id] || []).push({ t: r.t, v: r.volt, sv: r.starterVolt, sp: r.starterPct });
   if (liveBuf[id].length > 400) liveBuf[id].splice(0, liveBuf[id].length - 400);
-  { const d = dev(id); if (d) { const st = batteryState(d, m); if (st && !st.charging) { calibrateGain(d, m, st); if (st.conf === 'High') { m.restSoc = { soc: st.soc, t: r.t }; m.chgDone = null; saveMeta(id, m); } } } }
+  { const d = dev(id); if (d) { const st = batteryState(d, m); if (st && !st.charging) { calibrateGain(d, m, st); if (st.conf === 'High') {
+        const lo15 = Math.min(r.volt, ...(liveBuf[id] || []).filter(p => r.t - p.t <= 15 * 60000).map(p => p.v));
+        if (r.volt - lo15 < 0.1) { if (m.chgDone) calibrateCharge(m, st.soc); m.restSoc = { soc: st.soc, t: r.t }; m.chgDone = null; saveMeta(id, m); } } } } }
   try { checkAlerts(id, r, m); saveMeta(id, m); } catch {}
   if (id === current) { updateGlance(); renderForce(); }
   if (id === current || tab === 'devices') render();
