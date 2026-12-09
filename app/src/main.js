@@ -1059,9 +1059,14 @@ async function checkUpdate(manual) {
     const rel = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`).then(r => r.json());
     const asset = (rel.assets || []).find(a => a.name.endsWith('.apk'));
     if (rel.tag_name && asset && newer(rel.tag_name, APP_VERSION)) {
+      const go = () => Browser.open({ url: asset.browser_download_url });
       $('updNote').innerHTML = `New version ${esc(rel.tag_name)} available. <a href="#" id="getUpd" style="color:var(--accent)">Download and install</a>`;
-      $('getUpd').onclick = e => { e.preventDefault(); e.stopPropagation(); Browser.open({ url: asset.browser_download_url }); };
-      if (!manual) toast(`Update ${rel.tag_name} available — see Settings`, 5000);
+      $('getUpd').onclick = e => { e.preventDefault(); e.stopPropagation(); go(); };
+      // banner on whatever screen is open: one tap to install, no digging through Settings
+      const b = $('updBanner');
+      b.innerHTML = `<button class="updX" aria-label="Later">✕</button><b>Update ${esc(rel.tag_name)} is ready</b><span>You have v${esc(APP_VERSION)}. Tap to download, then open it to install.</span><button class="updGoBtn">Install update</button>`;
+      b.querySelector('.updGoBtn').onclick = go; b.querySelector('.updX').onclick = () => b.classList.add('hide');
+      b.classList.remove('hide');
     } else if (manual) $('updNote').textContent = 'You have the latest version.';
     store.set('bw_upd_checked', Date.now());
   } catch { if (manual) $('updNote').textContent = "Couldn't check for updates — no connection?"; }
@@ -1086,4 +1091,6 @@ autoConnect();
 setInterval(autoConnect, 10000);
 setInterval(() => { if (!conns.size) render(); updateWake(); updateGlance(); updateBg(); }, 30000);
 setTimeout(() => { if (Object.keys(AL_DEF).some(alOn)) notifySetup(); updateBg(); }, 4000);
-if (Date.now() - store.get('bw_upd_checked', 0) > 12 * HOUR) setTimeout(() => checkUpdate(false), 4000);
+setTimeout(() => checkUpdate(false), 3000);                                  // every time the app opens
+App.addListener('resume', () => { if (Date.now() - store.get('bw_upd_checked', 0) > HOUR) checkUpdate(false); });
+window.__bwReady = true;                                                     // started fine: no rescue banner
