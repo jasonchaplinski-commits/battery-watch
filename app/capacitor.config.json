@@ -2,5 +2,13 @@
   "appId": "com.chaplinski.batterywatch",
   "appName": "Battery Watch",
   "webDir": "www",
-  "android": { "backgroundColor": "#0b1116" }
+  "android": {
+    "backgroundColor": "#0b1116"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_bw",
+      "iconColor": "#3ddc84"
+    }
+  }
 }

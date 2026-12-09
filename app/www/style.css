@@ -255,3 +255,6 @@ body.guard #dimGuard{opacity:.6}
 
 .pillBtn.sm{font-size:12px;padding:5px 11px;color:var(--muted)}
 #chgBar{margin:-6px 0 10px}
+.setRow.col{flex-direction:column;align-items:stretch}
+.dual{display:grid;gap:2px;margin-top:6px}
+.dual input{width:100%;accent-color:var(--accent)}

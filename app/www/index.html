@@ -180,6 +180,18 @@
         <div class="seg sm" id="unitSeg"><button data-u="C">°C</button><button data-u="F">°F</button></div></div>
       <div class="setRow tapHead" id="updBtn"><span><b>Check for update</b><small id="updNote"></small></span><span class="muted"><span id="ver"></span> ›</span></div>
     </div>
+    <div class="sec">
+      <div class="secHead"><span><b>Alerts</b></span></div>
+      <div class="setRow col"><span><b>Car battery alert</b><small>Warn below <b id="alLoV" style="color:var(--warn)">50%</b> · charged notice at <b id="alHiV" style="color:var(--good)">90%</b></small></span>
+        <div class="dual"><input type="range" id="alLo" min="20" max="80" step="5"><input type="range" id="alHi" min="60" max="100" step="5"></div></div>
+      <div class="setRow"><span><b>Car battery low</b><small>Rested level drops under your warning %</small></span><select id="al_low" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
+      <div class="setRow"><span><b>Charged</b><small>Plug-in charger reaches your charged %</small></span><select id="al_full" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
+      <div class="setRow"><span><b>Charger finished</b><small>Charger drops to float: time to unplug</small></span><select id="al_chgdone" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
+      <div class="setRow"><span><b>Weak start</b><small>A start dips under 9.6 V</small></span><select id="al_weak" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
+      <div class="setRow"><span><b>Power draw while parked</b><small>Something is draining the battery</small></span><select id="al_draw" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
+      <div class="setRow"><span><b>Starter pack low</b><small>Starter under 30%</small></span><select id="al_starter" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
+      <div class="setRow"><span><b>Alerts when the app is closed</b><small>Keeps a small "Battery Watch is watching" notification. Uses a little phone battery</small></span><select id="bgIn" class="mini"><option value="1">On</option><option value="0">Off</option></select></div>
+    </div>
     <div class="small center">Battery Watch · reads your Ancel starters directly. Created by Jason Chaplinski.</div>
   </section>
 

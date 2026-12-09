@@ -3,6 +3,8 @@
 import { BleClient } from '@capacitor-community/bluetooth-le';
 import { KeepAwake } from '@capacitor-community/keep-awake';
 import { Device } from '@capacitor/device';
+import { LocalNotifications } from '@capacitor/local-notifications';
+import { ForegroundService } from '@capawesome-team/capacitor-android-foreground-service';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { Browser } from '@capacitor/browser';
 import { App } from '@capacitor/app';
@@ -356,8 +358,9 @@ function renderHistory(d, m) {
 
 let crankSel = null;
 // The starter logs a "start" when charger clamps go on the battery. A start that a charger session
-// began right after (and no drive) is shown as the hookup, not as an engine start.
-const isHookup = (m, r) => [...(m.chgLog || []), ...(m.chg ? [{ start: m.chg.start }] : [])].some(s => s.start - r.t >= -2 * 60000 && s.start - r.t <= 8 * 60000);
+// began right after (and no drive) is shown as the hookup, not as an engine start. A real crank pulls the
+// battery down (11.8–12.5 V); a "cranking voltage" of 13 V+ means a charger was pushing, not an engine.
+const isHookup = (m, r) => (r.crankV != null && r.crankV >= 13.0) || [...(m.chgLog || []), ...(m.chg ? [{ start: m.chg.start }] : [])].some(s => s.start - r.t >= -2 * 60000 && s.start - r.t <= 8 * 60000);
 const realCranks = m => (m.cranks || []).filter(r => !isHookup(m, r));
 function renderCranks(d, m) {
   const list = m.cranks || [];
@@ -426,7 +429,7 @@ function renderSettings() {
   $('wakeAutoIn').value = wakeMode();
   $('glanceAutoIn').value = store.get('bw_glance_auto', true) ? '1' : '0';
   document.querySelectorAll('#unitSeg button').forEach(b => b.classList.toggle('on', b.dataset.u === store.get('bw_unit', 'F')));
-  $('chgAmpsIn').value = String(chgAmps()); $('batAhIn').value = String(batAh());
+  $('chgAmpsIn').value = String(chgAmps()); $('batAhIn').value = String(batAh()); fillAlerts();
   $('ver').textContent = 'v' + APP_VERSION;
 }
 function fillEdit() {
@@ -436,6 +439,14 @@ function fillEdit() {
   $('delConfirm').classList.add('hide'); $('delBtn').classList.remove('hide');
 }
 document.querySelectorAll('#unitSeg button').forEach(b => b.onclick = () => { store.set('bw_unit', b.dataset.u); render(); });
+function fillAlerts() {
+  $('alLo').value = alLo(); $('alHi').value = alHi(); $('alLoV').textContent = alLo() + '%'; $('alHiV').textContent = alHi() + '%';
+  Object.keys(AL_DEF).forEach(k => $('al_' + k).value = alOn(k) ? '1' : '0'); $('bgIn').value = store.get('bw_bg', true) ? '1' : '0';
+}
+$('alLo').oninput = () => { if (+$('alLo').value >= +$('alHi').value) $('alLo').value = +$('alHi').value - 5; store.set('bw_al_lo', +$('alLo').value); fillAlerts(); };
+$('alHi').oninput = () => { if (+$('alHi').value <= +$('alLo').value) $('alHi').value = +$('alLo').value + 5; store.set('bw_al_hi', +$('alHi').value); fillAlerts(); };
+Object.keys(AL_DEF).forEach(k => $('al_' + k).onchange = () => { store.set('bw_al_' + k, $('al_' + k).value === '1'); if ($('al_' + k).value === '1') notifySetup(); });
+$('bgIn').onchange = () => { store.set('bw_bg', $('bgIn').value === '1'); updateBg(); };
 $('chgAmpsIn').onchange = () => { store.set('bw_chg_amps', +$('chgAmpsIn').value); render(); };
 $('batAhIn').onchange = () => { store.set('bw_bat_ah', +$('batAhIn').value); render(); };
 $('chgBtn').onclick = () => {
@@ -549,6 +560,68 @@ function trackCharger(id, r, m) {
   if (r.volt - lo >= 0.15 && step < 0.1 && tail[tail.length - 1].v >= tail[0].v - 0.01) { startCharger(id, m, now); return true; }
   return false;
 }
+/* ---------- alerts (phone notifications) ---------- */
+const AL_DEF = { low: true, full: true, chgdone: true, weak: true, draw: true, starter: true };
+const alOn = k => store.get('bw_al_' + k, AL_DEF[k]);
+const alLo = () => +store.get('bw_al_lo', 50), alHi = () => +store.get('bw_al_hi', 90);
+let notifyReady = null;
+async function notifySetup() {
+  if (notifyReady) return notifyReady;
+  notifyReady = (async () => {
+    try { const p = await LocalNotifications.checkPermissions(); if (p.display !== 'granted') await LocalNotifications.requestPermissions(); } catch {}
+    try { await LocalNotifications.createChannel({ id: 'alerts', name: 'Battery alerts', description: 'Low battery, charger done, weak start', importance: 4, vibration: true }); } catch {}
+  })();
+  return notifyReady;
+}
+let notifId = Math.floor(Date.now() / 1000) % 100000;
+// key: one alert per kind per vehicle; gap: minimum time before the same alert repeats (0 = every event)
+async function sendAlert(kind, id, m, title, body, gap = 12 * HOUR) {
+  if (!alOn(kind)) return;
+  const sent = m.alSent || {};
+  if (gap && sent[kind] && Date.now() - sent[kind] < gap) return;
+  sent[kind] = Date.now(); m.alSent = sent; saveMeta(id, m);
+  await notifySetup();
+  try { await LocalNotifications.schedule({ notifications: [{ id: ++notifId, title, body, channelId: 'alerts', smallIcon: 'ic_stat_bw' }] }); } catch {}
+  if (id === current) toast(title);
+}
+const rearm = (m, kind) => { if (m.alSent && m.alSent[kind]) delete m.alSent[kind]; };
+function checkAlerts(id, r, m) {
+  const d = dev(id); if (!d) return;
+  const nm = d.name || 'Vehicle', st = batteryState(d, m);
+  if (m.chg) {
+    if (m.chg.est >= alHi() && !m.chg.alHi) { m.chg.alHi = true; sendAlert('full', id, m, `Charged to about ${Math.round(m.chg.est)}% · ${nm}`, 'Your plug-in charger has the battery near your charged level.', 0); }
+    if (m.chg.stage === 'float' && !m.chg.alF) { m.chg.alF = true; sendAlert('chgdone', id, m, `Charger finished · ${nm}`, 'The charger dropped to float, so it sees the battery as full. Safe to unplug.', 0); }
+  }
+  if (st && !st.charging && st.conf !== 'Low') {
+    if (st.soc < alLo()) sendAlert('low', id, m, `Car battery ${st.soc}% · ${nm}`, `Below your ${alLo()}% warning. A charger top-up or a longer drive will help.`);
+    else if (st.soc >= alLo() + 5) rearm(m, 'low');
+  }
+  if (powerDraw(id, r, m)) sendAlert('draw', id, m, `Power draw · ${nm}`, 'The battery is dropping while parked. Check for a door, light, or accessory left on.', 2 * HOUR);
+  if (r.starterPct != null) {
+    if (r.starterPct < 30 && !starterCharge(id, r)) sendAlert('starter', id, m, `Starter pack ${r.starterPct}% · ${nm}`, 'Your jump starter is getting low. Charge it so it is ready when you need it.');
+    else if (r.starterPct >= 40) rearm(m, 'starter');
+  }
+}
+/* background monitoring: a foreground service keeps the app (and its Bluetooth link) alive with the screen off */
+let bgOn = false, bgBody = '';
+async function updateBg() {
+  const want = store.get('bw_bg', true) && devices.length > 0;
+  try {
+    if (want) {
+      const d = dev(current), m = d && meta(d.id), ls = m && m.lastShown;
+      const body = d ? `${d.name}${ls ? ' · car battery ' + ls.soc + '%' : ''}${m && m.last && m.last.starterPct != null ? ' · starter ' + m.last.starterPct + '%' : ''}` : 'Watching your batteries';
+      if (!bgOn) {
+        await notifySetup();
+        try { await ForegroundService.createNotificationChannel({ id: 'monitor', name: 'Monitoring', description: 'Keeps Battery Watch running for alerts', importance: 2 }); } catch {}
+        await ForegroundService.startForegroundService({ id: 4242, title: 'Battery Watch is watching', body, smallIcon: 'ic_stat_bw', notificationChannelId: 'monitor', silent: true, serviceType: 16 });
+        bgOn = true; bgBody = body;
+      } else if (body !== bgBody) {
+        await ForegroundService.updateForegroundService({ id: 4242, title: 'Battery Watch is watching', body, smallIcon: 'ic_stat_bw', notificationChannelId: 'monitor', silent: true, serviceType: 16 });
+        bgBody = body;
+      }
+    } else if (bgOn) { await ForegroundService.stopForegroundService(); bgOn = false; }
+  } catch {}
+}
 function onReading(id, r) {
   const m = meta(id); r.t = Date.now(); m.last = r;
   const onCharger = trackCharger(id, r, m);
@@ -558,6 +631,7 @@ function onReading(id, r) {
   (liveBuf[id] = liveBuf[id] || []).push({ t: r.t, v: r.volt, sv: r.starterVolt, sp: r.starterPct });
   if (liveBuf[id].length > 400) liveBuf[id].splice(0, liveBuf[id].length - 400);
   { const d = dev(id); if (d) { const st = batteryState(d, m); if (st && !st.charging) { calibrateGain(d, m, st); if (st.conf === 'High') { m.restSoc = { soc: st.soc, t: r.t }; m.chgDone = null; saveMeta(id, m); } } } }
+  try { checkAlerts(id, r, m); saveMeta(id, m); } catch {}
   if (id === current) { updateGlance(); renderForce(); }
   if (id === current || tab === 'devices') render();
 }
@@ -626,8 +700,11 @@ function finishCranks(id) {
   const recs = parseCranks(all), m = meta(id);
   if (recs.length) {
     const have = new Map((m.cranks || []).map(r => [r.t, r]));
+    const known = new Set(have.keys());
     recs.forEach(r => have.set(r.t, r));
     m.cranks = [...have.values()].sort((a, b) => a.t - b.t).slice(-20);
+    { const d = dev(id), fresh = recs.filter(r => !known.has(r.t) && Date.now() - r.t < 2 * HOUR && !isHookup(m, r) && r.minV < 9.6);
+      if (fresh.length && m.crankSince) sendAlert('weak', id, m, 'Weak start' + (d ? ' · ' + d.name : ''), `The battery dipped to ${fresh[fresh.length - 1].minV.toFixed(2)} V while starting. Check the battery soon.`, 0); }
     m.crankSince = m.cranks[m.cranks.length - 1].t + 1000;
   } else if (!m.crankSince) m.crankSince = Date.now() - 30 * DAY;
   saveMeta(id, m); startPolling(id);
@@ -1006,5 +1083,6 @@ App.addListener('resume', () => { autoConnect(); updateWake(); render(); });
 render();
 autoConnect();
 setInterval(autoConnect, 10000);
-setInterval(() => { if (!conns.size) render(); updateWake(); updateGlance(); }, 30000);
+setInterval(() => { if (!conns.size) render(); updateWake(); updateGlance(); updateBg(); }, 30000);
+setTimeout(() => { if (Object.keys(AL_DEF).some(alOn)) notifySetup(); updateBg(); }, 4000);
 if (Date.now() - store.get('bw_upd_checked', 0) > 12 * HOUR) setTimeout(() => checkUpdate(false), 4000);
