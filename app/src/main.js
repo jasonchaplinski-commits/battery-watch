@@ -120,6 +120,14 @@ function batteryState(d, m) {
   if (r.volt >= RUN_V || isRunning(m)) return { charging: true };
   const soc = socFromVolt(r.volt, d.type), since = Date.now() - (m.lastCharging || 0);
   let conf, note;
+  // after a plug-in charger the surface charge is bigger and fades slower than after a drive:
+  // wait 4 h and for the voltage to stop sliding before calling it the real level
+  const lh = m.chgHist && m.chgHist[m.chgHist.length - 1], afterChg = lh && m.lastCharging && Math.abs(lh.end - m.lastCharging) < 5 * 60000;
+  const w30 = (liveBuf[d.id] || []).filter(p => Date.now() - p.t <= 30 * 60000), sliding = w30.length >= 6 && w30[0].t <= Date.now() - 20 * 60000 && w30[0].v - r.volt >= 0.02;
+  if (afterChg && r.volt <= SURFACE_V && (since < SETTLE_CHG || sliding)) {
+    conf = since < 30 * 60000 ? 'Low' : 'Medium'; note = 'Settling after the charger. The real level shows about 4 hours after unplugging.';
+    return { soc, conf, note };
+  }
   if (!m.lastCharging) { conf = 'Medium'; note = 'Not sure how long it has rested — accurate after 2+ hours parked.'; }
   else if (r.volt > SURFACE_V || since < 30 * 60000) { conf = 'Low'; note = 'Recently driven or charged, so it reads high. Check again after 2+ hours parked.'; }
   else if (since < 2 * HOUR) { conf = 'Medium'; note = 'Parked under 2 hours — most accurate after 2–4 hours of rest.'; }
@@ -185,10 +193,25 @@ function drawMain(canvas, d, hOverride) {
     // while a plug-in charger is on (and while the battery settles after), voltage isn't a level: hold the line and
     // draw the charge estimate dashed on top instead
     const m = meta(d.id), sess = [...(m.chgHist || []), ...(m.chg ? [{ start: m.chg.start, end: Date.now(), pts: m.chg.pts || [] }] : [])];
-    let soc = socSeries(pts, d.type), held = null;
+    let soc = socSeries(pts, d.type);
     if (m.chg && soc.length && Date.now() - soc[soc.length - 1].t > 60000) soc.push({ t: Date.now(), v: soc[soc.length - 1].v });
-    soc = soc.map(p => { const inS = sess.some(x => p.t >= x.start - 4 * 60000 && p.t <= x.end + 2 * HOUR); if (!inS) { held = p.v; return p; } return { t: p.t, v: held ?? p.v }; });
-    const overlays = sess.map(x => ({ pts: (x.pts || []).map(q => ({ t: q.t, v: q.e })), color: '#3ddc84', dash: [5, 4] }));
+    // the charge estimate at time t: from the session's own log, or a straight climb from start to end level
+    const estAt = (x, t) => {
+      const ps = (x.pts || []).filter(q => q.e != null);
+      const endV = x.soc != null ? x.soc : (m.chg ? m.chg.est : x.startSoc);
+      if (ps.length) { if (t <= ps[0].t) return ps[0].e; for (let i = 1; i < ps.length; i++) if (t <= ps[i].t) { const a = ps[i - 1], b = ps[i]; return a.e + (b.e - a.e) * (t - a.t) / ((b.t - a.t) || 1); } return x.end && t > ps[ps.length - 1].t ? endV : ps[ps.length - 1].e; }
+      return x.startSoc + (endV - x.startSoc) * Math.min(1, (t - x.start) / (((x.end || Date.now()) - x.start) || 1));
+    };
+    // during a charge the line follows the estimate; after unplugging it holds there until the rested reading takes over
+    soc = soc.map(p => {
+      for (const x of sess) {
+        const settleEnd = x.restedT || (x.end + SETTLE_CHG);
+        if (p.t >= x.start && p.t <= x.end) return { t: p.t, v: estAt(x, p.t) };
+        if (p.t > x.end && p.t < settleEnd) return { t: p.t, v: x.soc != null ? x.soc : estAt(x, x.end) };
+      }
+      return p;
+    });
+    const overlays = sess.map(x => { const ps = (x.pts || []).length ? x.pts.map(q => ({ t: q.t, v: q.e })) : [{ t: x.start, v: x.startSoc }, { t: x.end, v: x.soc != null ? x.soc : estAt(x, x.end) }]; return { pts: ps, color: '#3ddc84', dash: [5, 4] }; });
     lineChart(canvas, soc, { yMin: 0, yMax: 100, ticks: [0, 25, 50, 75, 100], tickFmt: v => v + '%', color: '#3ddc84', fill: 'rgba(61,220,132,.15)', xfmt: xf, overlays }, hOverride);
   } else {
     lineChart(canvas, pts, { yMin: 11, yMax: 15, ticks: [11, 12, 13, 14, 15], tickFmt: v => v + 'V', color: '#ffd23f', fill: 'rgba(255,210,63,.12)', lw: 1.2,
@@ -261,7 +284,7 @@ function renderBattery(d, m, live) {
       setNote('Something is drawing power', `Voltage fell ${dr.drop.toFixed(2)} V in the last ${Math.max(1, Math.round((r.t - dr.since) / 60000))} min — door open, lights, truck waking up, or the starter refilling itself. Showing the level from before the drop; it reads right again once things go quiet.`);
       $('conf').textContent = 'Low'; $('conf').style.color = 'var(--bad)';
     } else if (m.chgDone && st.conf !== 'High' && Date.now() - m.chgDone.end < 8 * HOUR) {
-      const cd = m.chgDone, left = Math.max(5, Math.round((2 * HOUR - (Date.now() - cd.end)) / 60000));
+      const cd = m.chgDone, left = Math.max(5, Math.round((SETTLE_CHG - (Date.now() - cd.end)) / 60000));
       soc = cd.soc; col = null; state = '🔌 Charged · settling';
       setNote(`Settling after the charger. Real % in about ${left >= 60 ? Math.round(left / 60 * 10) / 10 + ' h' : left + ' min'}`,
         `Charged from ${cd.startSoc}% to about ${cd.soc}% (estimate). Right after charging, extra charge sits on the surface and makes the voltage read high. Once it fades, the app takes a real rested reading and replaces the estimate.`);
@@ -312,7 +335,7 @@ function renderChargeCard(d, m) {
   $('chgRange').textContent = `${sess.guess ? '~' : ''}${sess.startSoc}% → ${sess.rested != null ? sess.rested + '% rested' : Math.round(live ? m.chg.est : sess.soc) + '% est.'}`;
   const k = chgK(m);
   $('chgAcc').textContent = sess.rested != null ? `Confirmed by a rested reading: ${sess.rested}% (estimate was ${sess.soc}%).`
-    : `Estimate from ${chgAmps()} A on a ${batAh()} Ah battery${Math.abs(k - 1) > 0.03 ? `, tuned ×${k.toFixed(2)} from your past charges` : ''}. Gets confirmed by a rested reading about 2 h after unplugging.`;
+    : `Estimate from ${chgAmps()} A on a ${batAh()} Ah battery${Math.abs(k - 1) > 0.03 ? `, tuned ×${k.toFixed(2)} from your past charges` : ''}. Gets confirmed by a rested reading about 4 h after unplugging.`;
   $('chgStartBtn').textContent = `Started at ${sess.guess ? 'about ' : ''}${sess.startSoc}% · edit`;
   $('chgStartBtn').classList.toggle('hide', chgEditOpen || sess.rested != null);
   $('chgEdit').classList.toggle('hide', !chgEditOpen);
@@ -571,7 +594,7 @@ async function ensureBle() {
    smart-charging flips, under 14 V) it's a charger, not the alternator. Voltage can't give the % while a
    charger is pushing, so the level is estimated from the charger's amps and time, capped by the
    charger's stage (bulk → absorption → float), and confirmed by a real rested reading afterwards. */
-const CHG_EFF = 0.85, ABSORB_V = 14.1;
+const CHG_EFF = 0.85, ABSORB_V = 14.1, SETTLE_CHG = 4 * HOUR;
 // learned correction: each time a charge is followed by a real rested reading, the estimate is nudged toward it
 const chgK = m => (m && m.chgK) || 1;
 const absorbFloor = () => chgAmps() / batAh() > 0.25 ? 70 : 80;
