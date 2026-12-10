@@ -871,7 +871,7 @@ async function connectDev(id, quiet) {
       conns.set(id, { timer: null, histWant: null, since: Date.now() }); ok = true;
       startPolling(id);
       setTimeout(() => fetchCranks(id), 2500);
-      const h = loadHist(id); if (!h || Date.now() - (h.synced || 0) > 6 * HOUR) setTimeout(() => syncHistory(id), 9000);
+      const h = loadHist(id); if (!h || Date.now() - (h.synced || 0) > 20 * 60000) setTimeout(() => syncHistory(id), 9000);
     } catch (e) {
       try { await BleClient.disconnect(id); } catch {}
       if (attempt === 1) { status[id] = 'Connecting… try 2'; if (id === current) render(); await new Promise(r => setTimeout(r, 1200)); }
@@ -968,6 +968,14 @@ const bindSeg = (sel, fn) => document.querySelectorAll(sel + ' button').forEach(
 bindSeg('#metricSeg', b => metric = b.dataset.m); bindSeg('#rangeSeg', b => range = +b.dataset.r);
 bindSeg('#fsMetric', b => metric = b.dataset.m); bindSeg('#fsRange', b => range = +b.dataset.r);
 $('syncBtn').onclick = () => current && syncHistory(current);
+// keep the starter's own 2-minute log flowing in while connected, so the charts show every minute of a charge or drive
+// even when the app was in the background: every 30 min, or every 15 min while a charger is on
+setInterval(() => {
+  for (const [id, c] of conns) {
+    const h = loadHist(id), m = meta(id), every = m.chg ? 15 * 60000 : 30 * 60000;
+    if (!c.crank && c.histWant == null && Date.now() - (c.histTry || 0) > 10 * 60000 && (!h || Date.now() - (h.synced || 0) > every)) { c.histTry = Date.now(); syncHistory(id); }
+  }
+}, 60000);
 
 function drawFs() {
   const d = dev(current); if (!d) return;
