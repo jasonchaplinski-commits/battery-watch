@@ -124,9 +124,11 @@ function batteryState(d, m) {
   // after a plug-in charger the surface charge is bigger and fades slower than after a drive:
   // wait 4 h and for the voltage to stop sliding before calling it the real level
   const lh = m.chgHist && m.chgHist[m.chgHist.length - 1], afterChg = lh && m.lastCharging && Math.abs(lh.end - m.lastCharging) < 5 * 60000;
-  const w30 = (liveBuf[d.id] || []).filter(p => Date.now() - p.t <= 30 * 60000), sliding = w30.length >= 6 && w30[0].t <= Date.now() - 20 * 60000 && w30[0].v - r.volt >= 0.02;
-  if (afterChg && r.volt <= SURFACE_V && (since < SETTLE_CHG || sliding)) {
-    conf = since < 30 * 60000 ? 'Low' : 'Medium'; note = 'Settling after the charger. The real level shows about 4 hours after unplugging.';
+  // still sliding? look at the last 2 h; up to 24 h after a charge, if the app hasn't watched long enough to tell, assume yes
+  const w2 = (liveBuf[d.id] || []).filter(p => Date.now() - p.t <= 2 * HOUR), watched = w2.length >= 10 && w2[0].t <= Date.now() - 90 * 60000;
+  const sliding = watched ? w2[0].v - r.volt >= 0.02 : since < 24 * HOUR;
+  if (afterChg && r.volt <= SURFACE_V && (since < SETTLE_CHG || (since < 24 * HOUR && sliding))) {
+    conf = since < 30 * 60000 ? 'Low' : 'Medium'; note = 'Settling after the charger. The real level shows 12–24 hours after unplugging, once the voltage stops sliding.';
     return { soc, conf, note };
   }
   if (!m.lastCharging) { conf = 'Medium'; note = 'Not sure how long it has rested — accurate after 2+ hours parked.'; }
@@ -336,7 +338,7 @@ function renderBattery(d, m, live) {
       soc = socFromVolt(dr.before, d.type); col = 'var(--warn)'; state = '⚠ Power draw';
       setNote('Something is drawing power', `Voltage fell ${dr.drop.toFixed(2)} V in the last ${Math.max(1, Math.round((r.t - dr.since) / 60000))} min — door open, lights, truck waking up, or the starter refilling itself. Showing the level from before the drop; it reads right again once things go quiet.`);
       $('conf').textContent = 'Low'; $('conf').style.color = 'var(--bad)';
-    } else if (m.chgDone && st.conf !== 'High' && Date.now() - m.chgDone.end < 8 * HOUR) {
+    } else if (m.chgDone && st.conf !== 'High' && Date.now() - m.chgDone.end < 24 * HOUR) {
       const cd = m.chgDone, left = Math.max(5, Math.round((SETTLE_CHG - (Date.now() - cd.end)) / 60000));
       soc = cd.soc; col = null; state = '🔌 Charged · settling';
       setNote(`Settling after the charger. Real % in about ${left >= 60 ? Math.round(left / 60 * 10) / 10 + ' h' : left + ' min'}`,
@@ -364,7 +366,11 @@ function renderBattery(d, m, live) {
   const fresh = live && r && Date.now() - r.t < 60000;
   $('packFlow').classList.toggle('on', !!(fresh && r.starterPct != null && starterCharge(d.id, r)));
   $('carFlow').classList.toggle('on', !!(fresh && st && st.charging && (st.charger || r.volt >= CHARGING_V)));
-  { const bar = $('chgBar'), b = $('chgBtn'), drv = fresh && st && st.charging && !st.charger, chg = fresh && st && st.charger;
+  { const tr = trips[current], w3 = (liveBuf[current] || []).filter(p => Date.now() - p.t <= 3 * 60000);
+    let jumps = 0; for (let i = 1; i < w3.length; i++) if (Math.abs(w3[i].v - w3[i - 1].v) >= 0.3) jumps++;
+    const started = tr && (m.cranks || []).some(c => c.t >= tr.start - 3 * 60000 && !isHookup(m, c));
+    const realDrive = !!tr && (started || jumps >= 2 || Date.now() - tr.start > 10 * 60000);
+    const bar = $('chgBar'), b = $('chgBtn'), drv = fresh && st && st.charging && !st.charger && !realDrive, chg = fresh && st && st.charger;
     bar.classList.toggle('hide', !(drv || chg));
     b.textContent = chg ? 'Not a charger? The engine is running' : '🔌 Using a plug-in charger? Tap here';
     $('chgFixBtn').classList.toggle('hide', !chg);
@@ -512,10 +518,10 @@ function computeReport(d, m, days) {
   if (conf.length) {
     const best = Math.max(...conf.map(x => x.rested));
     chgLvl = best >= 88 ? 'good' : best >= 80 ? 'warn' : 'bad';
-    health.push({ k: 'charge', icon: '🔋', label: 'Takes a charge', lvl: chgLvl, how: 'Standard resting-voltage tables, read 4 h after unplugging.',  badge: chgLvl === 'good' ? 'Good' : chgLvl === 'warn' ? 'Fair' : 'Poor', val: 'Fills up', sub: `Rested at ${best}% after charging`, sessions: cs });
+    health.push({ k: 'charge', icon: '🔋', label: 'Takes a charge', lvl: chgLvl, how: 'Standard resting-voltage tables, read 12–24 h after unplugging once the voltage stops sliding.',  badge: chgLvl === 'good' ? 'Good' : chgLvl === 'warn' ? 'Fair' : 'Poor', val: 'Fills up', sub: `Rested at ${best}% after charging`, sessions: cs });
   } else if (cs.some(x => (x.pts || []).some(p => p.s === 'a' || p.s === 'f'))) {
     chgLvl = 'good';
-    health.push({ k: 'charge', icon: '🔋', label: 'Takes a charge', lvl: 'good', badge: 'Good', val: 'So far', sub: 'Charger reached absorption. Confirmed 4 h after unplugging', sessions: cs });
+    health.push({ k: 'charge', icon: '🔋', label: 'Takes a charge', lvl: 'good', badge: 'Good', val: 'So far', sub: 'Charger reached absorption. Confirmed 12–24 h after unplugging', sessions: cs });
   } else health.push({ k: 'charge', icon: '🔋', label: 'Takes a charge', lvl: null, badge: '—', val: '', sub: cs.length ? 'Waiting for a rested reading after the charge' : 'Shows after a charger session', sessions: cs });
   // ----- things to fix: drain per night -----
   // quiet time only: 6 h after a drive, and 12 h after a charger (a full charge keeps easing down for many hours)
@@ -647,6 +653,8 @@ function renderReport(d, m) {
   }
   if (!$('reportSheet').classList.contains('hide')) { $('reportSheetBody').innerHTML = reportHTML(rep); wireReport($('reportSheetBody'), rep); }
 }
+// charges confirmed under the old 4 h rule while the voltage was still settling: forget that confirmation, it'll be redone
+devices.forEach(d => { try { const m = meta(d.id); let ch = false; (m.chgHist || []).forEach(h => { if (h.rested != null && h.restedT && h.restedT - h.end < 12 * HOUR) { delete h.rested; delete h.restedT; ch = true; } }); if (ch) { Object.keys(reportCache).forEach(k => delete reportCache[k]); saveMeta(d.id, m); } } catch {} });
 // sessions saved before this version: join a charger pause to the charge before it right away
 devices.forEach(d => { try { const m = meta(d.id); if (m.chg && !m.chg.merged) { mergeChargeSession(m); saveMeta(d.id, m); } } catch {} });
 function openFullReport() { tab = 'history'; render(); setTimeout(() => { const el = $('reportSec'); window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 70, behavior: 'smooth' }); }, 60); }
@@ -678,7 +686,7 @@ function renderChargeCard(d, m) {
   $('chgRange').textContent = `${sess.guess ? '~' : ''}${sess.startSoc}% → ${sess.rested != null ? sess.rested + '% rested' : Math.round(live ? m.chg.est : sess.soc) + '% est.'}`;
   const k = chgK(m);
   $('chgAcc').textContent = sess.rested != null ? `Confirmed by a rested reading: ${sess.rested}% (estimate was ${sess.soc}%).`
-    : `Estimate from ${chgAmps()} A on a ${batAh()} Ah battery${Math.abs(k - 1) > 0.03 ? `, tuned ×${k.toFixed(2)} from your past charges` : ''}. Gets confirmed by a rested reading about 4 h after unplugging.`;
+    : `Estimate from ${chgAmps()} A on a ${batAh()} Ah battery${Math.abs(k - 1) > 0.03 ? `, tuned ×${k.toFixed(2)} from your past charges` : ''}. Gets confirmed by a rested reading 12–24 h after unplugging.`;
   $('chgStartBtn').textContent = `Started at ${sess.guess ? 'about ' : ''}${sess.startSoc}% · edit`;
   $('chgStartBtn').classList.toggle('hide', chgEditOpen || sess.rested != null);
   $('chgEdit').classList.toggle('hide', !chgEditOpen);
@@ -939,7 +947,7 @@ async function ensureBle() {
    smart-charging flips, under 14 V) it's a charger, not the alternator. Voltage can't give the % while a
    charger is pushing, so the level is estimated from the charger's amps and time, capped by the
    charger's stage (bulk → absorption → float), and confirmed by a real rested reading afterwards. */
-const CHG_EFF = 0.85, ABSORB_V = 14.1, SETTLE_CHG = 4 * HOUR;
+const CHG_EFF = 0.85, ABSORB_V = 14.1, SETTLE_CHG = 12 * HOUR;   // after a long charge the voltage keeps easing down for 12–24 h
 // learned correction: each time a charge is followed by a real rested reading, the estimate is nudged toward it
 const chgK = m => (m && m.chgK) || 1;
 const absorbFloor = d => chgAmps(d) / batAh(d) > 0.25 ? 70 : 80;
@@ -1133,7 +1141,7 @@ function onReading(id, r) {
   if (liveBuf[id].length > 400) liveBuf[id].splice(0, liveBuf[id].length - 400);
   { const d = dev(id); if (d) { const st = batteryState(d, m); if (st && !st.charging) { calibrateGain(d, m, st); if (st.conf === 'High') {
         const lo15 = Math.min(r.volt, ...(liveBuf[id] || []).filter(p => r.t - p.t <= 15 * 60000).map(p => p.v));
-        if (r.volt - lo15 < 0.1) { if (m.chgDone) calibrateCharge(m, st.soc); m.restSoc = { soc: st.soc, t: r.t }; m.chgDone = null; saveMeta(id, m); } } } } }
+        if (r.volt - lo15 < 0.1) { { const lh = m.chgHist && m.chgHist[m.chgHist.length - 1]; if (lh && lh.rested == null && r.t - lh.end >= SETTLE_CHG && r.t - lh.end < 72 * HOUR) calibrateCharge(m, st.soc); } m.restSoc = { soc: st.soc, t: r.t }; m.chgDone = null; saveMeta(id, m); } } } } }
   try { checkAlerts(id, r, m); saveMeta(id, m); } catch {}
   if (id === current) { updateGlance(); renderForce(); }
   if (id === current || tab === 'devices') render();
