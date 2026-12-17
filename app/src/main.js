@@ -573,7 +573,7 @@ function renderReport(d, m) {
   if (!d || !m) { $('gradeChip').classList.add('hide'); $('reportSec').classList.add('hide'); $('reportHomeSec').classList.add('hide'); return; }
   const chip = $('gradeChip'), r14 = computeReport(d, m, 14);
   chip.classList.toggle('hide', !r14.have);
-  chip.textContent = { good: '✓', warn: '!', bad: '✕', none: '…' }[r14.chip];
+  chip.textContent = { good: '✓', warn: '!', bad: '✕', none: '…' }[r14.chip] + ' Report';
   chip.classList.toggle('warn', r14.chip === 'warn'); chip.classList.toggle('bad', r14.chip === 'bad'); chip.classList.toggle('ok', r14.chip === 'good');
   const rep = computeReport(d, m, reportDays);
   if (tab === 'history') { $('reportSec').classList.remove('hide'); $('reportHist').innerHTML = reportHTML(rep); wireReport($('reportHist'), rep); }

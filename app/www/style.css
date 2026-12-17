@@ -285,3 +285,4 @@ body.guard #dimGuard{opacity:.6}
 .rcNote{font-size:13px;color:#c9d1d9;line-height:1.45}.rcList{font-size:12px;color:#c9d1d9;line-height:1.7}
 .rcChart{width:100%}
 .rcHow{font-size:12px;color:var(--muted);line-height:1.45}
+.gradeChip{font-size:13px;white-space:nowrap}
