@@ -362,6 +362,22 @@ function nightlyDrain(rp, cut) {
 const tempAt = (m, t) => { let best = null; (m.tempLog || []).forEach(x => { if (Math.abs(x.t - t) < 30 * 60000 && (!best || Math.abs(x.t - t) < Math.abs(best.t - t))) best = x; }); return best ? best.c : null; };
 const fmtDay = t => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
 const fmtWhen = t => fmtDay(t) + ', ' + new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+// A start is a free load test: how far the battery's voltage falls for the current drawn ≈ its internal resistance.
+// The BS300's recorded current may be only part of what the starter pulls (the pack helps), so this is used as
+// "compared with this battery's own usual", not as an absolute CCA number.
+function crankResist(r) {
+  if (!r.volts || r.volts.length < 10 || !r.peakA || r.peakA < 60) return null;
+  const pre = r.volts.slice(0, 4).slice().sort((a, b) => a - b)[1];
+  if (!(pre > 11.5 && pre < 13.3)) return null;                   // not a clean rested start
+  const rr = (pre - r.minV) / r.peakA * 1000;                      // milliohms
+  return rr > 0.5 && rr < 60 ? rr : null;
+}
+function strengthBase(m) {
+  if (m.rBase) return m.rBase;
+  const rs = realCranks(m).map(crankResist).filter(x => x != null);
+  if (rs.length >= 5) { m.rBase = rs.slice(0, 5).sort((a, b) => a - b)[2]; return m.rBase; }
+  return null;
+}
 function computeReport(d, m, days) {
   const h = loadHist(d.id), key = d.id + ':' + days, c = reportCache[key];
   if (c && c.synced === (h && h.synced) && Date.now() - c.at < 10 * 60000 && c.nCh === (m.chgHist || []).length && c.nCr === (m.cranks || []).length) return c.rep;
@@ -383,6 +399,38 @@ function computeReport(d, m, days) {
     health.push({ k: 'crank', icon: '⚡', label: 'Starting power', lvl: crankLvl, badge: crankLvl === 'good' ? 'Good' : crankLvl === 'warn' ? 'Weak' : 'Poor', val: trend,
       sub: `Weakest ${weak.minV.toFixed(2)} V · ${fmtWhen(weak.t)}${cold}`, weakT: weak.t, series: cr.map(r => ({ t: r.t, v: r.minV, weak: r.t === weak.t })) });
   } else health.push({ k: 'crank', icon: '⚡', label: 'Starting power', lvl: null, badge: '—', val: '', sub: 'No engine starts recorded yet' });
+  // ----- battery health: strength (voltage drop per amp, against its own usual) -----
+  let strLvl = null;
+  const base = strengthBase(m), rs = cr.map(r => ({ t: r.t, rr: crankResist(r), tc: r.tc })).filter(x => x.rr != null);
+  if (base && rs.length) {
+    const recent = rs.slice(-3).map(x => x.rr).sort((a, b) => a - b)[Math.min(1, rs.slice(-3).length - 1)];
+    const pct = Math.round(Math.min(110, base / recent * 100));
+    strLvl = pct >= 85 ? 'good' : pct >= 70 ? 'warn' : 'bad';
+    health.unshift({ k: 'strength', icon: '💪', label: 'Battery strength', lvl: strLvl, badge: strLvl === 'good' ? 'Good' : strLvl === 'warn' ? 'Weaker' : 'Weak', val: `${pct}% of usual`,
+      sub: `Measured at each start: ${recent.toFixed(1)} mΩ now vs ${base.toFixed(1)} usual. Rises as a battery wears`, series: rs.map(x => ({ t: x.t, v: Math.round(Math.min(110, base / x.rr * 100)) })) });
+  } else health.unshift({ k: 'strength', icon: '💪', label: 'Battery strength', lvl: null, badge: '—', val: '', sub: `Learning its usual from the first 5 starts (${Math.min(5, realCranks(m).map(crankResist).filter(x => x != null).length)} of 5 so far)` });
+  // ----- charging system (alternator + Nissan smart charging), from drive voltages -----
+  const charging = [];
+  {
+    const drives = []; let k = 0; const inC = t => sess.some(x => t >= x.start - 10 * 60000 && t <= x.end);
+    while (k < s.length) {
+      if (s[k].v < RUN_V || inC(s[k].t) || s[k].t < cut) { k++; continue; }
+      let j = k; while (j < s.length && (s[j].v >= RUN_V || (j + 1 < s.length && s[j + 1].v >= RUN_V && s[j].v > 12))) j++;   // brief smart-charging dips stay in the drive
+      const seg = s.slice(k, j); if (seg.length >= 6) drives.push(seg); k = j;
+    }
+    if (drives.length) {
+      const maxes = drives.map(g => Math.max(...g.map(p => p.v))), over = drives.some(g => g.some(p => p.v > 15.2));
+      const noFast = maxes.filter(v => v < 13.8).length, last3 = maxes.slice(-3), stuck = last3.length >= 2 && last3.filter(v => v < 13.8).length >= 2;
+      const lvl = over ? 'bad' : stuck ? 'warn' : 'good';
+      charging.push({ k: 'alt', icon: '⚙️', label: 'Alternator / charging', lvl, badge: lvl === 'good' ? 'Good' : lvl === 'warn' ? 'Check' : 'Bad',
+        val: `${drives.length} drive${drives.length > 1 ? 's' : ''}`,
+        sub: over ? 'Went over 15.2 V: overcharging, likely a voltage regulator fault' : stuck ? 'Recent drives never fast-charged (14 V+). Have the alternator tested'
+          : `Fast-charged to ${(() => { const lo = Math.min(...maxes.filter(v => v >= 13.8)).toFixed(1), hi = Math.max(...maxes).toFixed(1); return lo === hi ? hi : lo + '–' + hi; })()} V on ${drives.length - noFast} of ${drives.length} drives · never over 15 V` });
+      const bands = new Set(); drives.forEach(g => g.forEach(p => bands.add(p.v >= BOOST_V ? 'fast' : p.v >= CHARGING_V ? 'chg' : 'save')));
+      charging.push({ k: 'vvc', icon: '🔁', label: 'Nissan smart charging', lvl: null, badge: bands.size >= 2 ? 'Working' : 'One mode', val: '',
+        sub: bands.size >= 2 ? 'Switching between fast charge, charging and fuel-saving normally' : 'Stayed in one mode on every drive. Normal for non-Nissan vehicles' });
+    } else charging.push({ k: 'alt', icon: '⚙️', label: 'Alternator / charging', lvl: null, badge: '—', val: '', sub: 'Checked on your next drive (10 min+)' });
+  }
   // ----- battery health: takes a charge -----
   const cs = [...(m.chgHist || []).filter(x => x.end >= cut), ...(m.chg ? [{ start: m.chg.start, end: Date.now(), startSoc: m.chg.startSoc, soc: Math.round(m.chg.est), pts: m.chg.pts || [], live: true }] : [])], conf = cs.filter(x => x.rested != null);
   let chgLvl = null;
@@ -426,13 +474,15 @@ function computeReport(d, m, days) {
   if (gains.length) { const g = gains.slice().sort((x, y) => x - y)[gains.length >> 1]; info.push({ k: 'drive', icon: '🚗', label: 'Recharges on drives', lvl: null, badge: 'Info', val: `${g >= 0 ? '+' : ''}${g}% a drive`, sub: "Nissan's smart charging keeps this small. Not a battery problem" }); }
   // ----- the answer: only the battery's own health decides it -----
   let answer, why, lvl;
-  if (crankLvl == null && chgLvl == null) { answer = 'Need a new battery? Not enough data yet.'; why = 'It needs a few recorded starts or a charge to judge.'; lvl = 'none'; }
-  else if (crankLvl === 'bad' || chgLvl === 'bad') { answer = 'Need a new battery? Yes, plan to replace it.'; why = crankLvl === 'bad' ? 'Starts are dipping far too low.' : "It won't rest near full even after a full charge."; lvl = 'bad'; }
-  else if (crankLvl === 'warn' || chgLvl === 'warn') { answer = 'Need a new battery? Not yet. Get it tested.'; why = crankLvl === 'warn' ? 'Starts are weaker than they should be. A free load test at a parts store will tell.' : "After charging it rests a bit low. A load test will tell if it's wearing out."; lvl = 'warn'; }
+  const altRow = charging.find(c => c.k === 'alt'), altLvl = altRow ? altRow.lvl : null;
+  if (crankLvl == null && chgLvl == null && strLvl == null) { answer = 'Need a new battery? Not enough data yet.'; why = 'It needs a few recorded starts or a charge to judge.'; lvl = 'none'; }
+  else if (crankLvl === 'bad' || chgLvl === 'bad' || strLvl === 'bad') { answer = 'Need a new battery? Yes, plan to replace it.'; why = strLvl === 'bad' ? 'It has lost a lot of its starting strength.' : crankLvl === 'bad' ? 'Starts are dipping far too low.' : "It won't rest near full even after a full charge."; lvl = 'bad'; }
+  else if (crankLvl === 'warn' || chgLvl === 'warn' || strLvl === 'warn') { answer = 'Need a new battery? Not yet. Get it tested.'; why = strLvl === 'warn' ? 'It is weaker than it used to be. A free load test at a parts store will confirm.' : crankLvl === 'warn' ? 'Starts are weaker than they should be. A free load test at a parts store will tell.' : "After charging it rests a bit low. A load test will tell if it's wearing out."; lvl = 'warn'; }
   else { answer = 'Need a new battery? No.'; why = crankLvl === 'good' && chgLvl === 'good' ? 'Starts are strong and it takes a full charge.' : crankLvl === 'good' ? 'Starts are strong.' : 'It takes a full charge.'; lvl = 'good'; }
-  const fixWarn = fixes.some(f => f.lvl === 'warn');
-  const chip = lvl === 'bad' ? 'bad' : (lvl === 'warn' || fixWarn) ? 'warn' : lvl === 'none' && !fixWarn ? 'none' : 'good';
-  const rep = { days, answer, why, lvl, chip, health, fixes, info, have: s.length > 0 };
+  if (altLvl === 'bad' || altLvl === 'warn') why += altLvl === 'bad' ? ' Alternator: have it checked now.' : ' Alternator: worth a test.';
+  const fixWarn = fixes.some(f => f.lvl === 'warn') || altLvl === 'warn';
+  const chip = (lvl === 'bad' || altLvl === 'bad') ? 'bad' : (lvl === 'warn' || fixWarn) ? 'warn' : lvl === 'none' && !fixWarn ? 'none' : 'good';
+  const rep = { days, answer, why, lvl, chip, health, charging, fixes, info, have: s.length > 0 };
   reportCache[key] = { rep, synced: h && h.synced, at: Date.now(), nCh: (m.chgHist || []).length, nCr: (m.cranks || []).length };
   return rep;
 }
@@ -443,9 +493,10 @@ function reportHTML(rep) {
   const [ac, ab] = LVL[rep.lvl], icon = { good: '✓', warn: '!', bad: '✕', none: '…' }[rep.lvl];
   const row = r => { const [c, b] = LVL[r.lvl]; const open = rcOpen[r.k];
     return `<div class="rcRow" data-rk="${r.k}"><div class="rcG" style="color:${c}">${r.icon}</div><div class="t">${esc(r.label)}<small>${esc(r.sub)}</small></div><div class="v"><span class="rcBadge" style="color:${c};background:${b}">${esc(r.badge)}</span>${r.val ? `<small>${esc(r.val)}</small>` : ''}</div><span class="rcArrow">${open ? '▾' : '▸'}</span></div>` +
-      (open ? `<div class="rcMore">${r.note ? `<div class="rcNote">${esc(r.note)}</div>` : ''}${['drain', 'crank'].includes(r.k) ? `<canvas class="rcChart" id="rcc-${r.k}" data-h="120"></canvas>` : ''}${r.k === 'crank' && r.weakT ? `<button class="pillBtn sm" data-weak="${r.weakT}">Open weakest start ›</button>` : ''}${r.k === 'charge' ? chargeList(r.sessions) : ''}<button class="pillBtn sm" data-goto="${r.k}">Open chart ›</button></div>` : ''); };
+      (open ? `<div class="rcMore">${r.note ? `<div class="rcNote">${esc(r.note)}</div>` : ''}${['drain', 'crank', 'strength'].includes(r.k) && (r.nights || r.series) ? `<canvas class="rcChart" id="rcc-${r.k}" data-h="120"></canvas>` : ''}${r.k === 'crank' && r.weakT ? `<button class="pillBtn sm" data-weak="${r.weakT}">Open weakest start ›</button>` : ''}${r.k === 'charge' ? chargeList(r.sessions) : ''}<button class="pillBtn sm" data-goto="${r.k}">Open chart ›</button></div>` : ''); };
   return `<div class="rcTop"><div class="rcBig" style="color:${ac};background:${ab}">${icon}</div><div class="rcVerdict">${esc(rep.answer)}<small>${esc(rep.why)}</small></div></div>${seg}` +
     `<div class="rcSub">Battery health</div>` + rep.health.map(row).join('') +
+    `<div class="rcSub">Charging system</div>` + rep.charging.map(row).join('') +
     `<div class="rcSub">Things to fix (not the battery's fault)</div>` + rep.fixes.map(row).join('') +
     (rep.info.length ? `<div class="rcSub">Good to know</div>` + rep.info.map(row).join('') : '') +
     `<div class="rcFoot">Last ${rep.days} days, from rested readings (engine off 2 h+), recorded starts and charger sessions. Only starts and charging decide whether the battery needs replacing. Tap a row for its chart.</div>`;
@@ -456,6 +507,11 @@ function chargeList(cs) {
 }
 function drawRcCharts(el, rep) {
   const all = [...rep.health, ...rep.fixes];
+  const st = all.find(r => r.k === 'strength'), sc = st && st.series && el.querySelector('#rcc-strength');
+  if (sc) { const { x, w, h } = setupCanvas(sc), sr = st.series, Y = v => 8 + (h - 26) * (115 - v) / 65, X = i => 14 + i * ((w - 28) / Math.max(1, sr.length - 1));
+    x.strokeStyle = 'rgba(255,107,107,.6)'; x.setLineDash([3, 3]); x.beginPath(); x.moveTo(0, Y(70)); x.lineTo(w, Y(70)); x.stroke(); x.setLineDash([]); x.fillStyle = '#ff6b6b'; x.fillText('70%: replace', 4, Y(70) + 12);
+    x.strokeStyle = '#2f7de1'; x.lineWidth = 2; x.beginPath(); sr.forEach((p, i) => i ? x.lineTo(X(i), Y(Math.max(50, p.v))) : x.moveTo(X(i), Y(Math.max(50, p.v)))); x.stroke();
+    sr.forEach((p, i) => { x.fillStyle = '#2f7de1'; x.beginPath(); x.arc(X(i), Y(Math.max(50, p.v)), 3, 0, 7); x.fill(); }); }
   const dr = all.find(r => r.k === 'drain'), cv = dr && el.querySelector('#rcc-drain');
   if (cv) { const { x, w, h } = setupCanvas(cv), n = dr.nights.slice(-10); if (n.length) {
     const top = Math.max(8, ...n.map(q => q.rate)), bw = Math.min(34, (w - 20) / n.length - 6), Y = v => 10 + (h - 30) * (1 - v / top);
@@ -476,7 +532,8 @@ function wireReport(el, rep) {
   el.querySelectorAll('[data-rk]').forEach(r => r.onclick = () => { rcOpen[r.dataset.rk] = !rcOpen[r.dataset.rk]; render(); });
   el.querySelectorAll('[data-weak]').forEach(b => b.onclick = e => { e.stopPropagation(); crankSel = +b.dataset.weak; $('reportSheet').classList.add('hide'); $('toCranks').onclick(); });
   el.querySelectorAll('[data-goto]').forEach(b => b.onclick = e => { e.stopPropagation(); $('reportSheet').classList.add('hide');
-    if (b.dataset.goto === 'crank') return $('toCranks').onclick();
+    if (b.dataset.goto === 'crank' || b.dataset.goto === 'strength') return $('toCranks').onclick();
+    if (b.dataset.goto === 'alt' || b.dataset.goto === 'vvc' || b.dataset.goto === 'drive') { tab = 'history'; metric = 'volt'; range = reportDays >= 14 ? 14 : 5; render(); return; }
     tab = 'history'; metric = 'soc'; range = reportDays >= 14 ? 14 : 5; render(); setTimeout(() => window.scrollTo({ top: $('chartTitle').getBoundingClientRect().top + window.scrollY - 80, behavior: 'smooth' }), 50); });
   drawRcCharts(el, rep);
 }
@@ -499,7 +556,8 @@ function checkReportAlert(id) {
   const d = dev(id), m = meta(id); if (!d) return;
   delete reportCache[id + ':14'];
   const rep = computeReport(d, m, 14); if (!rep.have) return;
-  const drain = rep.fixes.find(f => f.k === 'drain'), st = { lvl: rep.lvl, drain: drain ? drain.val : '' }, prev = m.rcState;
+  const drain = rep.fixes.find(f => f.k === 'drain'), alt = rep.charging.find(c => c.k === 'alt'), st = { lvl: rep.lvl, drain: drain ? drain.val : '', alt: alt ? alt.lvl : null }, prev = m.rcState;
+  if (prev && (st.alt === 'warn' || st.alt === 'bad') && prev.alt !== st.alt) sendAlert('grade', id, m, `Charging system: ${alt.badge} · ${d.name}`, alt.sub, 12 * HOUR);
   const rank = { none: 0, good: 0, warn: 1, bad: 2 };
   if (prev && rank[st.lvl] > rank[prev.lvl]) sendAlert('grade', id, m, `${rep.answer} · ${d.name}`, rep.why, 12 * HOUR);
   else if (prev && ['Ongoing', 'Comes and goes'].includes(st.drain) && !['Ongoing', 'Comes and goes'].includes(prev.drain)) sendAlert('grade', id, m, `Power drain while parked · ${d.name}`, drain.note, 12 * HOUR);
