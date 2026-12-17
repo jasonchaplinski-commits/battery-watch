@@ -54,7 +54,8 @@ let toastT; function toast(msg, ms = 3500) { const t = $('toast'); t.textContent
 // Nissan's smart alternator can rest for minutes while driving (battery drops to ~11.9 V),
 // so the engine counts as running until there has been no charging voltage for 5 minutes.
 const RUN_LATCH = 5 * 60000;
-const isRunning = m => !!(m && m.lastCharging && m.last && m.last.t - m.lastCharging < RUN_LATCH && Date.now() - m.last.t < 60000);
+// (a charger ending also stamps lastCharging for the settling clock; that must not read as the engine running)
+const isRunning = m => !!(m && m.lastCharging && m.lastCharging !== m.chgEnd && m.last && m.last.t - m.lastCharging < RUN_LATCH && Date.now() - m.last.t < 60000);
 // A single blip over 13 V (the starter switching modes, a module waking up) isn't the engine:
 // charging voltage has to hold for 30 s before we call it running. Once running, any charging reading counts.
 // Nissan's smart charging flips between boost and resting every 10–30 s, so "sustained" means at least
@@ -353,7 +354,7 @@ function nightlyDrain(rp, cut) {
   for (let i = 0, j; i < rp.length; i = j) {
     for (j = i + 1; j < rp.length && rp[j].t - rp[j - 1].t <= 10 * 60000; j++);
     const seg = rp.slice(i, j); if (seg.length < 10) continue;
-    const span = seg[seg.length - 1].t - seg[0].t; if (span < 6 * HOUR || seg[seg.length - 1].t < cut) continue;
+    const span = seg[seg.length - 1].t - seg[0].t; if (span < 4 * HOUR || seg[seg.length - 1].t < cut) continue;
     const n = seg.length, mt = seg.reduce((a, p) => a + p.t, 0) / n, ms = seg.reduce((a, p) => a + p.soc, 0) / n;
     let num = 0, den = 0; seg.forEach(p => { num += (p.t - mt) * (p.soc - ms); den += (p.t - mt) ** 2; });
     const rate = Math.max(0, -(num / den) * DAY), key = new Date(seg[seg.length - 1].t).toDateString();
@@ -438,10 +439,13 @@ function computeReport(d, m, days) {
       // a regular alternator sits around 13.8–14.7 V; smart charging spends real time in the 13.0–13.3 V fuel-saving band
       const all = drives.flat(), saving = all.filter(p => p.v < CHARGING_V).length / all.length, nis = isNissan(d);
       const perDrive = drives.map(g => g.filter(p => p.v < CHARGING_V).length / g.length);
-      const smart = saving >= 0.10 || perDrive.filter(x => x >= 0.2).length >= 2;
+      const lt = m.lastTrip, ltTot = lt ? (lt.saving || 0) + (lt.charging || 0) + (lt.boost || 0) : 0;
+      const tlAll = (m.tripLog || []).concat(lt && ltTot > 0 && !(m.tripLog || []).some(x => x.t === lt.end) ? [{ t: lt.end, dur: lt.dur, saveFrac: (lt.saving || 0) / ltTot }] : []);
+      const tl = tlAll.filter(x => x.t >= cut && x.dur > 3 * 60000), liveSmart = tl.filter(x => x.saveFrac >= 0.2).length;
+      const smart = saving >= 0.10 || perDrive.filter(x => x >= 0.2).length >= 2 || liveSmart >= 1;
       charging.push({ k: 'vvc', icon: '🔁', label: nis ? 'Nissan smart charging' : 'Charging style', lvl: null, how: 'Worked out from how much of each drive sits at 13.0–13.3 V.', 
         badge: smart ? (nis ? 'Working' : 'Smart') : (nis ? 'Not seen' : 'Regular'), val: '',
-        sub: smart ? `Switches to fuel-saving 13.0–13.3 V on ${perDrive.filter(x => x >= 0.2).length} of ${drives.length} drives${nis ? ', as designed' : ''}`
+        sub: smart ? (liveSmart ? `Fuel-saving 13.0–13.3 V for ${Math.round(tl.reduce((a, x) => a + x.saveFrac, 0) / tl.length * 100)}% of your recent drives${nis ? ', as designed' : ''}` : `Switches to fuel-saving 13.0–13.3 V on ${perDrive.filter(x => x >= 0.2).length} of ${drives.length} drives${nis ? ', as designed' : ''}`)
           : `Steady ${Math.min(...maxes).toFixed(1)}–${Math.max(...maxes).toFixed(1)} V while driving: a regular alternator${nis ? '. Unusual for a Nissan with smart charging' : ''}`, smart });
     } else charging.push({ k: 'alt', icon: '⚙️', label: 'Alternator / charging', lvl: null, badge: '—', val: '', sub: 'Checked on your next drive (10 min+)' });
   }
@@ -457,7 +461,9 @@ function computeReport(d, m, days) {
     health.push({ k: 'charge', icon: '🔋', label: 'Takes a charge', lvl: 'good', badge: 'Good', val: 'So far', sub: 'Charger reached absorption. Confirmed 4 h after unplugging', sessions: cs });
   } else health.push({ k: 'charge', icon: '🔋', label: 'Takes a charge', lvl: null, badge: '—', val: '', sub: cs.length ? 'Waiting for a rested reading after the charge' : 'Shows after a charger session', sessions: cs });
   // ----- things to fix: drain per night -----
-  const nights = nightlyDrain(rp, cut);
+  const actT = s.filter(p => p.v >= RUN_V).map(p => p.t).concat(sess.map(x => x.end)).sort((a, b) => a - b);
+  const sinceAct = t => { let lo = 0, hi = actT.length - 1, best = null; while (lo <= hi) { const mid = (lo + hi) >> 1; if (actT[mid] <= t) { best = actT[mid]; lo = mid + 1; } else hi = mid - 1; } return best == null ? Infinity : t - best; };
+  const nights = nightlyDrain(rp.filter(p => sinceAct(p.t) >= 5 * HOUR), cut);
   if (nights.length) {
     const hi = x => x.rate > 3, last2 = nights.slice(-2), anyHi = nights.some(hi);
     let status, lvl;
@@ -469,7 +475,7 @@ function computeReport(d, m, days) {
     const msg = { Normal: 'Normal for a parked truck.', 'Cleared up': 'High for a while, then normal. Looks like a one-time drain (a light or door left on).', Ongoing: `Something stays on while parked. Try unplugging the ${d.model || 'starter'} for 2 nights to rule it out.`, 'Comes and goes': 'High on some nights only: something that sometimes stays on (a door, light or module).' }[status];
     const avgR = nights.slice(-3).reduce((a, q) => a + q.rate, 0) / Math.min(3, nights.length), mA = Math.round(avgR / 100 * batAh(d) / 24 * 1000 / 10) * 10;
     fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl, mA, how: 'The pattern (steady, cleared, comes and goes) is reliable. The exact % is about ±1–2% a day.',  badge: status === 'Normal' ? 'Normal' : status === 'Cleared up' ? 'Cleared' : 'Watch', val: status, sub: `${r} · normal is 1–2%`, note: `${msg} Recent nights ≈ ${mA} mA on a ${batAh(d)} Ah battery (a parked vehicle normally draws 20–50 mA).`, nights });
-  } else fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl: null, badge: '—', val: '', sub: 'Needs a night parked (6 h+)', nights: [] });
+  } else fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl: null, badge: '—', val: '', sub: 'Needs a night parked (5 h after driving, then 4 h+)', nights: [] });
   // ----- things to fix: got low -----
   if (rpw.length) {
     const lo = rpw.reduce((a, p) => p.soc < a.soc ? p : a), after = rp.filter(p => p.t > lo.t), cur = after.length ? after[after.length - 1].soc : lo.soc;
@@ -942,7 +948,7 @@ function endCharger(m, t) {
   m.chgHist = (m.chgHist || []).concat({ start: c.start, end: t, startSoc: c.startSoc, soc: Math.round(c.est), guess: c.guess,
     capped: c.stage !== 'bulk' || c.est >= 85, pts: c.pts || [] }).slice(-6);
   const lg = m.chgLog && m.chgLog[m.chgLog.length - 1]; if (lg && lg.start === c.start) lg.end = t;
-  m.lastCharging = t;           // surface charge: rested reading only after 2 h, like after a drive
+  m.lastCharging = t; m.chgEnd = t;   // surface charge: rested reading only after it settles, like after a drive
   m.chg = null;
 }
 function trackCharger(id, r, m) {
@@ -1335,6 +1341,7 @@ function trackTrip(id, r, m) {
       tr.end = m.lastCharging || tr.lastT; tr.dur = tr.end - tr.start;
       if (tr.dur > 3 * 60000) m.lastTrip = { start: tr.start, end: tr.end, dur: tr.dur, saving: tr.saving, charging: tr.charging, boost: tr.boost, min: tr.min, max: tr.max,
         startSoc: tr.startSoc, gain: tr.gain, k: m.gainK || 1, cal: false };
+      if (tr.dur > 3 * 60000) { const tot = (tr.saving || 0) + (tr.charging || 0) + (tr.boost || 0); if (tot > 0) { m.tripLog = (m.tripLog || []).concat({ t: tr.end, dur: tr.dur, saveFrac: (tr.saving || 0) / tot }).slice(-40); } }
       delete trips[id]; m.chgVeto = false;
     }
   }
