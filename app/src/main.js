@@ -344,20 +344,22 @@ function restedPts(s, type, sess) {
     if (anyRun(i - 60, i + 6) || inChg(s[i].t)) continue;
     const w = s.slice(i - 2, i + 3).map(p => p.v).sort((a, b) => a - b);
     if (w[4] - w[0] > 0.15 || w[2] < 10) continue;                 // a load or a crank, not a rest
-    out.push({ t: s[i].t, soc: socFromVolt(w[2], type) });
+    out.push({ t: s[i].t, soc: socFromVolt(w[2], type), v: w[2] });
   }
   return out;
 }
-function nightlyDrain(rp, cut) {
-  // each rested stretch of 6 h+, one per day (the longest), rate from a straight-line fit so one odd reading can't skew it
+function nightlyDrain(rp, cut, type) {
+  // the longest quiet stretch of each day (5 h+), straight-line fit of the voltage, turned into % with the battery
+  // curve's slope at that voltage (fitting rounded %s would turn one 0.01 V step into several % a day)
   const byDay = {};
   for (let i = 0, j; i < rp.length; i = j) {
     for (j = i + 1; j < rp.length && rp[j].t - rp[j - 1].t <= 10 * 60000; j++);
     const seg = rp.slice(i, j); if (seg.length < 10) continue;
-    const span = seg[seg.length - 1].t - seg[0].t; if (span < 4 * HOUR || seg[seg.length - 1].t < cut) continue;
-    const n = seg.length, mt = seg.reduce((a, p) => a + p.t, 0) / n, ms = seg.reduce((a, p) => a + p.soc, 0) / n;
-    let num = 0, den = 0; seg.forEach(p => { num += (p.t - mt) * (p.soc - ms); den += (p.t - mt) ** 2; });
-    const rate = Math.max(0, -(num / den) * DAY), key = new Date(seg[seg.length - 1].t).toDateString();
+    const span = seg[seg.length - 1].t - seg[0].t; if (span < 5 * HOUR || seg[seg.length - 1].t < cut) continue;
+    const n = seg.length, mt = seg.reduce((a, p) => a + p.t, 0) / n, mv = seg.reduce((a, p) => a + p.v, 0) / n;
+    let num = 0, den = 0; seg.forEach(p => { num += (p.t - mt) * (p.v - mv); den += (p.t - mt) ** 2; });
+    const vPerDay = -(num / den) * DAY, pctPerV = (socFromVolt(mv + 0.05, type) - socFromVolt(mv - 0.05, type)) / 0.1;
+    const rate = Math.max(0, vPerDay * pctPerV), key = new Date(seg[seg.length - 1].t).toDateString();
     if (!byDay[key] || span > byDay[key].span) byDay[key] = { t: seg[seg.length - 1].t, rate, span };
   }
   return Object.values(byDay).sort((a, b) => a.t - b.t);
@@ -466,21 +468,24 @@ function computeReport(d, m, days) {
     health.push({ k: 'charge', icon: '🔋', label: 'Takes a charge', lvl: 'good', badge: 'Good', val: 'So far', sub: 'Charger reached absorption. Confirmed 4 h after unplugging', sessions: cs });
   } else health.push({ k: 'charge', icon: '🔋', label: 'Takes a charge', lvl: null, badge: '—', val: '', sub: cs.length ? 'Waiting for a rested reading after the charge' : 'Shows after a charger session', sessions: cs });
   // ----- things to fix: drain per night -----
-  const actT = s.filter(p => p.v >= RUN_V).map(p => p.t).concat(sess.map(x => x.end)).sort((a, b) => a - b);
-  const sinceAct = t => { let lo = 0, hi = actT.length - 1, best = null; while (lo <= hi) { const mid = (lo + hi) >> 1; if (actT[mid] <= t) { best = actT[mid]; lo = mid + 1; } else hi = mid - 1; } return best == null ? Infinity : t - best; };
-  const nights = nightlyDrain(rp.filter(p => sinceAct(p.t) >= 5 * HOUR), cut);
+  // quiet time only: 6 h after a drive, and 12 h after a charger (a full charge keeps easing down for many hours)
+  const since = list => { const a = list.slice().sort((x, y) => x - y); return t => { let lo = 0, hi = a.length - 1, best = null; while (lo <= hi) { const mid = (lo + hi) >> 1; if (a[mid] <= t) { best = a[mid]; lo = mid + 1; } else hi = mid - 1; } return best == null ? Infinity : t - best; }; };
+  const sinceDrive = since(s.filter(p => p.v >= RUN_V).map(p => p.t)), sinceChg = since(sess.map(x => x.end));
+  const nights = nightlyDrain(rp.filter(p => sinceDrive(p.t) >= 6 * HOUR && sinceChg(p.t) >= 12 * HOUR), cut, d.type);
   if (nights.length) {
-    const hi = x => x.rate > 3, last2 = nights.slice(-2), anyHi = nights.some(hi);
+    const hi = x => x.rate > 4, last2 = nights.slice(-2), anyHi = nights.some(hi);   // one night's number is ±2–3%: call it high above 4%
     let status, lvl;
     if (!anyHi) { status = 'Normal'; lvl = 'good'; }
     else if (last2.length === 2 && !last2.some(hi)) { status = 'Cleared up'; lvl = 'good'; }
     else if (nights.slice(-3).every(hi)) { status = 'Ongoing'; lvl = 'warn'; }
     else { status = 'Comes and goes'; lvl = 'warn'; }
-    const his = nights.filter(hi), r = his.length ? `${Math.round(Math.min(...his.map(x => x.rate)))}–${Math.round(Math.max(...his.map(x => x.rate)))}% a day on ${his.length} night${his.length > 1 ? 's' : ''}` : 'About 1–2% a day';
+    const med = a => { const b = a.slice().sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
+    const typical = med(nights.map(q => q.rate)), his = nights.filter(hi);
+    const r = `About ${typical < 1 ? '<1' : Math.round(typical)}% a day (typical of ${nights.length} night${nights.length > 1 ? 's' : ''})${his.length ? ` · high on ${his.length}` : ''}`;
     const msg = { Normal: 'Normal for a parked truck.', 'Cleared up': 'High for a while, then normal. Looks like a one-time drain (a light or door left on).', Ongoing: `Something stays on while parked. Try unplugging the ${d.model || 'starter'} for 2 nights to rule it out.`, 'Comes and goes': 'High on some nights only: something that sometimes stays on (a door, light or module).' }[status];
-    const avgR = nights.slice(-3).reduce((a, q) => a + q.rate, 0) / Math.min(3, nights.length), mA = Math.round(avgR / 100 * batAh(d) / 24 * 1000 / 10) * 10;
-    fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl, mA, how: 'The pattern (steady, cleared, comes and goes) is reliable. The exact % is about ±1–2% a day.',  badge: status === 'Normal' ? 'Normal' : status === 'Cleared up' ? 'Cleared' : 'Watch', val: status, sub: `${r} · normal is 1–2%`, note: `${msg} Recent nights ≈ ${mA} mA on a ${batAh(d)} Ah battery (a parked vehicle normally draws 20–50 mA).`, nights });
-  } else fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl: null, badge: '—', val: '', sub: 'Needs a night parked (5 h after driving, then 4 h+)', nights: [] });
+    const avgR = med(nights.slice(-5).map(q => q.rate)), mA = Math.round(avgR / 100 * batAh(d) / 24 * 1000 / 10) * 10;
+    fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl, mA, how: 'Measured only on quiet stretches: 6 h after driving and 12 h after a charger, 5 h or longer. One night is about ±2–3% a day, so the typical night counts most. A mechanic\'s draw test gives the exact mA.',  badge: status === 'Normal' ? 'Normal' : status === 'Cleared up' ? 'Cleared' : 'Watch', val: status, sub: `${r} · normal is 1–2%`, note: `${msg} Typical recent night ≈ ${mA} mA on a ${batAh(d)} Ah battery (a parked vehicle normally draws 20–50 mA).`, nights });
+  } else fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl: null, badge: '—', val: '', sub: 'Needs a quiet night: 6 h after driving (12 h after a charger), then 5 h+', nights: [] });
   // ----- things to fix: got low -----
   if (rpw.length) {
     const lo = rpw.reduce((a, p) => p.soc < a.soc ? p : a), after = rp.filter(p => p.t > lo.t), cur = after.length ? after[after.length - 1].soc : lo.soc;
@@ -540,10 +545,10 @@ function drawRcCharts(el, rep) {
     sr.forEach((p, i) => { x.fillStyle = '#2f7de1'; x.beginPath(); x.arc(X(i), Y(Math.max(50, p.v)), 3, 0, 7); x.fill(); }); }
   const dr = all.find(r => r.k === 'drain'), cv = dr && el.querySelector('#rcc-drain');
   if (cv) { const { x, w, h } = setupCanvas(cv), n = dr.nights.slice(-10); if (n.length) {
-    const top = Math.max(8, ...n.map(q => q.rate)), bw = Math.min(34, (w - 20) / n.length - 6), Y = v => 10 + (h - 30) * (1 - v / top);
+    const top = Math.max(8, ...n.map(q => q.rate)), bw = Math.min(34, (w - 72) / n.length - 6), Y = v => 10 + (h - 30) * (1 - v / top);
     x.strokeStyle = 'rgba(61,220,132,.6)'; x.setLineDash([3, 3]); x.beginPath(); x.moveTo(0, Y(2)); x.lineTo(w, Y(2)); x.stroke(); x.setLineDash([]);
-    x.fillStyle = '#3ddc84'; x.fillText('normal', w - 40, Y(2) - 3);
-    n.forEach((q, i) => { const bx = 10 + i * (bw + 6), c = q.rate > 3 ? '#ffb020' : '#3ddc84'; x.fillStyle = c; x.fillRect(bx, Y(q.rate), bw, Y(0) - Y(q.rate)); x.fillText(Math.round(q.rate) + '%', bx + 2, Y(q.rate) - 3); x.fillStyle = '#8a9aa6'; x.fillText(new Date(q.t).getDate() + '', bx + bw / 2 - 5, h - 4); });
+    x.fillStyle = '#3ddc84'; x.fillText('normal (2%)', 2, Y(2) - 3);
+    n.forEach((q, i) => { const bx = 62 + i * (bw + 6), c = q.rate > 4 ? '#ffb020' : '#3ddc84'; x.fillStyle = c; x.fillRect(bx, Y(q.rate), bw, Y(0) - Y(q.rate)); x.fillText(Math.round(q.rate) + '%', bx + 2, Y(q.rate) - 3); x.fillStyle = '#8a9aa6'; x.fillText(new Date(q.t).getDate() + '', bx + bw / 2 - 5, h - 4); });
   } }
   const ck = all.find(r => r.k === 'crank'), cc = ck && el.querySelector('#rcc-crank');
   if (cc && ck.series) { const { x, w, h } = setupCanvas(cc), sr = ck.series;
