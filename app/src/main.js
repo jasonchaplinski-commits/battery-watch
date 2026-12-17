@@ -36,7 +36,7 @@ const loadHist = id => store.get('bw_hist_' + id, null);
 const saveHist = (id, h) => store.set('bw_hist_' + id, h);
 const dev = id => devices.find(d => d.id === id);
 // alert settings (declared early: the Settings controls are wired up at load time)
-const AL_DEF = { low: true, full: true, chgdone: true, weak: true, draw: true, starter: true };
+const AL_DEF = { low: true, full: true, chgdone: true, weak: true, draw: true, starter: true, grade: true };
 const alOn = k => store.get('bw_al_' + k, AL_DEF[k]);
 const alLo = () => +store.get('bw_al_lo', 50), alHi = () => +store.get('bw_al_hi', 90);
 const serial = id => id.replace(/:/g, '');
@@ -233,6 +233,8 @@ function render() {
   const m = d ? meta(d.id) : null;
   $('vehSub').textContent = !d ? 'Add a vehicle in Devices' : (status[d.id] || (live ? 'Connected · live' : m.last ? 'Last reading ' + ago(m.last.t) : 'Not connected')) ;
   if (tab === 'battery') { renderBattery(d, m, live); renderDrive(d, m, live); renderHomeCrank(d, m); if (d) renderChargeCard(d, m); else $('chgSec').classList.add('hide'); }
+  try { renderReport(d, m); } catch (e) { console.error(e); }
+  if (tab !== 'history') $('reportSec').classList.add('hide');
   if (tab === 'starter') renderStarter(d, m, live);
   if (tab === 'history') { renderChartCard(d, m); renderHistory(d, m); }
   if (tab === 'devices') renderGarage();
@@ -321,6 +323,143 @@ function renderBattery(d, m, live) {
     $('carSoc2').textContent = pct === '—' ? '—' : pct + '%';
     $('carSoc2').style.color = sc ? sc.col : 'var(--muted)';
     tile.className = 'gt ' + (!sc ? 'c-conf' : sc.col === 'var(--good)' ? 'c-good' : sc.col === 'var(--warn)' ? 'c-warnT' : 'c-badT'); }
+}
+
+/* ---------- battery report card ----------
+   Graded only from measured data: the starter's own 2-minute log, rested readings (engine off 2 h+, no charger),
+   recorded engine starts and charger sessions. A grade with no data behind it is left blank, never guessed. */
+const lerp = (x, pts) => { if (x <= pts[0][0]) return pts[0][1]; for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; return y0 + (y1 - y0) * (x - x0) / (x1 - x0); } return pts[pts.length - 1][1]; };
+const letter = sc => sc >= 3.85 ? 'A' : sc >= 3.5 ? 'A−' : sc >= 3.15 ? 'B+' : sc >= 2.85 ? 'B' : sc >= 2.5 ? 'B−' : sc >= 2.15 ? 'C+' : sc >= 1.85 ? 'C' : sc >= 1.5 ? 'C−' : sc >= 1.15 ? 'D+' : sc >= 0.85 ? 'D' : sc >= 0.5 ? 'D−' : 'F';
+const gradeCol = sc => sc >= 3.5 ? 'var(--good)' : sc >= 2 ? '#ffb020' : '#ff6b6b';
+let reportCache = {};
+function chargeSessions(m) { return [...(m.chgHist || []), ...(m.chg ? [{ start: m.chg.start, end: Date.now() }] : [])]; }
+function restedPts(s, type, sess) {
+  const n = s.length, pre = new Int32Array(n + 1);
+  for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + (s[i].v >= RUN_V ? 1 : 0);
+  const anyRun = (a, b) => pre[Math.min(n, Math.max(0, b))] - pre[Math.max(0, a)] > 0;
+  const inChg = t => sess.some(x => t >= x.start - 10 * 60000 && t <= x.end + SETTLE_CHG);
+  const out = [];
+  for (let i = 2; i < n - 2; i++) {
+    if (anyRun(i - 60, i + 6) || inChg(s[i].t)) continue;
+    const w = s.slice(i - 2, i + 3).map(p => p.v).sort((a, b) => a - b);
+    if (w[4] - w[0] > 0.15 || w[2] < 10) continue;                 // a load or a crank, not a rest
+    out.push({ t: s[i].t, soc: socFromVolt(w[2], type) });
+  }
+  return out;
+}
+function computeReport(d, m, days) {
+  const h = loadHist(d.id), key = d.id + ':' + days;
+  const c = reportCache[key];
+  if (c && c.synced === (h && h.synced) && Date.now() - c.at < 10 * 60000 && c.nCh === (m.chgHist || []).length && c.nCr === (m.cranks || []).length) return c.rep;
+  const s = histSeries(h), sess = chargeSessions(m), cut = Date.now() - days * DAY;
+  const rows = [], have = s.length ? (s[s.length - 1].t - Math.max(cut, s[0].t)) / DAY : 0;
+  if (have < 1) { const rep = { none: true, days }; reportCache[key] = { rep, synced: h && h.synced, at: Date.now() }; return rep; }
+  const rp = restedPts(s, d.type, sess).filter(p => p.t >= cut);
+  // 1. drain while parked: rested stretches of 6 h+, how fast the rested % falls
+  let drop = 0, dur = 0;
+  for (let i = 0, j; i < rp.length; i = j) {
+    for (j = i + 1; j < rp.length && rp[j].t - rp[j - 1].t <= 10 * 60000; j++);
+    const seg = rp.slice(i, j); if (seg.length < 2) continue;
+    const span = seg[seg.length - 1].t - seg[0].t; if (span < 6 * HOUR) continue;
+    const avg = a => a.reduce((x, p) => x + p.soc, 0) / a.length;
+    drop += Math.max(0, avg(seg.slice(0, 5)) - avg(seg.slice(-5))); dur += span;
+  }
+  if (dur >= 6 * HOUR) {
+    const rate = drop / dur * DAY;
+    rows.push({ k: 'drain', label: 'Holds charge parked', sc: lerp(rate, [[1.5, 4], [3, 3], [5, 2], [8, 1], [12, 0]]), val: `${rate < 1 ? '<1' : Math.round(rate)}% per day`, sub: 'Normal is 1–2% a day', rate });
+  } else rows.push({ k: 'drain', label: 'Holds charge parked', sc: null, val: '—', sub: 'Needs a 6 h+ stretch parked' });
+  // 2. lowest rested level
+  if (rp.length) {
+    const lo = rp.reduce((a, p) => p.soc < a.soc ? p : a), days50 = new Set(rp.filter(p => p.soc < 50).map(p => new Date(p.t).toDateString())).size;
+    rows.push({ k: 'low', label: 'Stays charged', sc: lerp(lo.soc, [[20, 0], [35, 1], [50, 2], [65, 3], [75, 4]]), val: `Lowest ${lo.soc}% · ${new Date(lo.t).toLocaleDateString([], { month: 'short', day: 'numeric' })}`, sub: days50 ? `Below 50% on ${days50} day${days50 > 1 ? 's' : ''}. That wears a lead-acid battery` : 'Never below 50%' });
+  } else rows.push({ k: 'low', label: 'Stays charged', sc: null, val: '—', sub: 'No rested readings yet' });
+  // 3. starting power: lowest voltage during each real engine start, and whether it's sliding
+  const cr = realCranks(m).filter(r => r.t >= cut && r.minV != null);
+  if (cr.length) {
+    const lowV = Math.min(...cr.map(r => r.minV)), half = Math.floor(cr.length / 2);
+    const mean = a => a.reduce((x, r) => x + r.minV, 0) / a.length;
+    const slide = cr.length >= 4 ? mean(cr.slice(0, half)) - mean(cr.slice(half)) : 0;
+    let sc = lerp(lowV, [[8.5, 0], [9, 1], [9.6, 2], [9.9, 3], [10.3, 4]]); if (slide >= 0.3) sc -= 0.5;
+    rows.push({ k: 'crank', label: 'Starting power', sc, val: `Lowest ${lowV.toFixed(2)} V · ${cr.length} start${cr.length > 1 ? 's' : ''}`, sub: slide >= 0.3 ? `Getting weaker: down ${slide.toFixed(1)} V` : 'Healthy starts stay above 9.6 V' });
+  } else rows.push({ k: 'crank', label: 'Starting power', sc: null, val: '—', sub: 'No engine starts recorded yet' });
+  // 4. takes a charge: what a charger session left behind once the battery rested
+  const cs = (m.chgHist || []).filter(x => x.end >= cut);
+  const conf = cs.filter(x => x.rested != null);
+  if (conf.length) {
+    const best = Math.max(...conf.map(x => x.rested));
+    rows.push({ k: 'charge', label: 'Takes a charge', sc: lerp(best, [[60, 1], [70, 2], [80, 3], [90, 4]]), val: `Rested at ${best}% after charging`, sub: best >= 90 ? 'Fills up normally' : 'Should rest at 90%+ after a full charge' });
+  } else if (cs.some(x => (x.pts || []).some(p => p.s === 'a' || p.s === 'f'))) {
+    rows.push({ k: 'charge', label: 'Takes a charge', sc: 3.7, val: 'Charger reached absorption', sub: 'Confirmed once it rests 4 h after unplugging' });
+  } else rows.push({ k: 'charge', label: 'Takes a charge', sc: null, val: '—', sub: cs.length ? 'Waiting for a rested reading after the charge' : 'No charger sessions in this period' });
+  // 5. drives (information only: smart charging decides this, not the battery)
+  const gains = []; let i = 0;
+  const inChg = t => sess.some(x => t >= x.start - 10 * 60000 && t <= x.end);
+  while (i < s.length) {
+    if (s[i].v < RUN_V || inChg(s[i].t) || s[i].t < cut) { i++; continue; }
+    let j = i; while (j < s.length && s[j].v >= RUN_V) j++;
+    const a = s[i].t, b = s[j - 1].t;
+    if (b - a >= 10 * 60000) {
+      const bef = [...rp].reverse().find(p => p.t < a && a - p.t < 12 * HOUR), aft = rp.find(p => p.t > b && p.t - b < 12 * HOUR);
+      if (bef && aft) gains.push(aft.soc - bef.soc);
+    }
+    i = j;
+  }
+  if (gains.length) { const g = gains.slice().sort((x, y) => x - y)[gains.length >> 1]; rows.push({ k: 'drive', label: 'Recharges on drives', sc: null, info: true, val: `${g >= 0 ? '+' : ''}${g}% per drive`, sub: 'Smart charging keeps this small. Not counted in the grade' }); }
+  // overall: the average, but never more than one letter above the weakest area
+  const g = rows.filter(r => r.sc != null);
+  let rep;
+  if (!g.length) rep = { none: true, days, rows };
+  else {
+    const avg = g.reduce((a, r) => a + r.sc, 0) / g.length, worst = g.reduce((a, r) => r.sc < a.sc ? r : a);
+    const score = Math.min(avg, worst.sc + 1);
+    let verdict, sub;
+    if (score >= 3.5) { verdict = 'Battery looks healthy.'; sub = `Nothing to worry about in the last ${days} days.`; }
+    else if (worst.k === 'drain') { verdict = 'Battery is fine, but something drains it while parked.'; sub = `Losing about ${Math.round(worst.rate)}% a day parked. Normal is 1–2%.`; }
+    else if (worst.k === 'low') { verdict = 'The battery is spending time too low.'; sub = 'Charge it when it drops under 50%. Longer drives help a little.'; }
+    else if (worst.k === 'crank') { verdict = 'Starts are getting weaker.'; sub = 'Have the battery load-tested soon.'; }
+    else { verdict = "The battery isn't holding a full charge."; sub = 'It may be wearing out. Have it tested.'; }
+    rep = { days, rows, score, g: letter(score), verdict, sub, worst: worst.k };
+  }
+  reportCache[key] = { rep, synced: h && h.synced, at: Date.now(), nCh: (m.chgHist || []).length, nCr: (m.cranks || []).length };
+  return rep;
+}
+let reportDays = 14;
+function reportHTML(rep) {
+  const seg = `<div class="rcSeg">${[7, 14].map(n => `<button data-rd="${n}" class="${n === reportDays ? 'on' : ''}">${n}d</button>`).join('')}</div>`;
+  if (rep.none) return `<div class="rcTop"><div class="rcBig" style="color:var(--muted)">—</div><div class="rcVerdict">Not enough history yet<small>The report card fills in after a day or two connected.</small></div></div>${seg}`;
+  return `<div class="rcTop"><div class="rcBig" style="color:${gradeCol(rep.score)}">${rep.g}</div><div class="rcVerdict">${esc(rep.verdict)}<small>${esc(rep.sub)}</small></div></div>${seg}` +
+    rep.rows.map(r => `<div class="rcRow" data-rk="${r.k}"><div class="rcG" style="color:${r.sc == null ? 'var(--muted)' : gradeCol(r.sc)}">${r.info ? 'i' : r.sc == null ? '—' : letter(r.sc)}</div><div class="t">${esc(r.label)}<small>${esc(r.sub)}</small></div><div class="v">${esc(r.val)}</div></div>`).join('') +
+    `<div class="rcFoot">Last ${rep.days} days, graded from rested readings (engine off 2 h+), recorded starts and charger sessions. Updates as history syncs. Overall can't be more than one letter above the weakest area.</div>`;
+}
+function wireReport(el) {
+  el.querySelectorAll('[data-rd]').forEach(b => b.onclick = () => { reportDays = +b.dataset.rd; render(); });
+  el.querySelectorAll('[data-rk]').forEach(r => r.onclick = () => {
+    $('reportSheet').classList.add('hide');
+    if (r.dataset.rk === 'crank') return $('toCranks').onclick();
+    tab = 'history'; metric = r.dataset.rk === 'drive' ? 'volt' : 'soc'; range = reportDays >= 14 ? 14 : 5; render(); window.scrollTo(0, 0);
+  });
+}
+function renderReport(d, m) {
+  if (!d || !m) { $('gradeChip').classList.add('hide'); $('reportSec').classList.add('hide'); return; }
+  const chip = $('gradeChip'), r14 = computeReport(d, m, 14);
+  chip.classList.toggle('hide', !!r14.none);
+  if (!r14.none) { chip.textContent = r14.g; chip.classList.toggle('warn', r14.score < 3.5 && r14.score >= 2); chip.classList.toggle('bad', r14.score < 2); }
+  const rep = computeReport(d, m, reportDays);
+  if (tab === 'history') { $('reportSec').classList.remove('hide'); $('reportHist').innerHTML = reportHTML(rep); wireReport($('reportHist')); }
+  if (!$('reportSheet').classList.contains('hide')) { $('reportSheetBody').innerHTML = reportHTML(rep); wireReport($('reportSheetBody')); }
+}
+// sessions saved before this version: join a charger pause to the charge before it right away
+devices.forEach(d => { try { const m = meta(d.id); if (m.chg && !m.chg.merged) { mergeChargeSession(m); saveMeta(d.id, m); } } catch {} });
+$('gradeChip').onclick = () => { $('reportSheet').classList.remove('hide'); render(); };
+$('reportClose').onclick = () => $('reportSheet').classList.add('hide');
+// tell the driver when the grade drops (checked after each history sync)
+function checkReportAlert(id) {
+  const d = dev(id), m = meta(id); if (!d) return;
+  delete reportCache[id + ':14'];
+  const rep = computeReport(d, m, 14); if (rep.none) return;
+  const prev = m.grade;
+  if (prev && rep.score < prev.score - 0.3 && rep.g !== prev.g) sendAlert('grade', id, m, `Battery report card: ${prev.g} → ${rep.g} · ${d.name}`, rep.verdict + ' ' + rep.sub, 12 * HOUR);
+  m.grade = { score: rep.score, g: rep.g, t: Date.now() }; saveMeta(id, m);
 }
 
 /* ---------- charge session card: the estimate climbing live, voltage, and the charger's stages ---------- */
@@ -623,6 +762,21 @@ const CHG_STAGE = { bulk: 'Bulk', absorb: 'Absorption', float: 'Float' };
 const CHG_STAGE_NOTE = { bulk: 'Charger is pushing its full current. The battery takes charge fast in this stage, up to about 80%.',
   absorb: 'Charger is holding a high voltage while the current tapers off. Roughly 80–95%.',
   float: 'Charger dropped to a maintenance voltage: it considers the battery full.' };
+// Smart chargers finish, rest, then pulse again (maintenance). If a new charge shows up within 2 h of the last one
+// ending, with no drive in between, it's the same charge: carry on with its start level, climb and log.
+function mergeChargeSession(m) {
+  const c = m.chg, h = m.chgHist && m.chgHist[m.chgHist.length - 1];
+  if (!c || c.merged || !h || h.start >= c.start) return;
+  c.merged = true;
+  const drove = m.lastTrip && m.lastTrip.start > h.end && m.lastTrip.start < c.start;
+  if (drove || c.start - h.end > 2 * HOUR) return;
+  m.chgHist.pop();
+  c.start = h.start; c.startSoc = h.startSoc; c.guess = h.guess;
+  c.pts = (h.pts || []).concat(c.pts || []);
+  c.est = Math.max(c.est, h.soc || 0);
+  if (h.soc >= 95) c.stage = 'float';
+  m.chgDone = null;
+}
 function startCharger(id, m, now, opts = {}) {
   const d = dev(id), start = opts.start || now;
   // level just before the charger went on: the lowest reading in the 30 min before it, if no drive in the 2 h before that
@@ -642,6 +796,7 @@ function startCharger(id, m, now, opts = {}) {
   // catch up the time already spent on the charger (switched on by hand after it was mistaken for a drive)
   if (now - start > 60000) m.chg.est = Math.min(85, soc + chgAmps() * CHG_EFF * chgK(m) * ((now - start) / HOUR) / batAh() * 100);
   m.chg.pts.push({ t: start, e: soc, v: null, s: 'b' });
+  mergeChargeSession(m);
 }
 function endCharger(m, t) {
   const c = m.chg; if (!c) return;
@@ -654,6 +809,7 @@ function endCharger(m, t) {
 }
 function trackCharger(id, r, m) {
   const now = r.t, buf = (liveBuf[id] || []).concat({ t: now, v: r.volt });
+  if (m.chg && !m.chg.merged) mergeChargeSession(m);
   const c = m.chg;
   if (c) {
     if (now - c.lastT > 30 * 60000 && r.volt < RUN_V) { endCharger(m, c.lastT); return false; }   // app was away; charger long gone
@@ -800,8 +956,10 @@ function finishHistory(id) {
   if (recs.length > 30) {
     const h = { t0: Math.floor(c.histT0 / MIN2) * MIN2, synced: Date.now(), v: recs.map(r => r.v) };
     if (!saveHist(id, h)) { h.v = h.v.slice(0, 6000); saveHist(id, h); }
-    toast(`History synced — ${(recs.length * 2 / 60 / 24).toFixed(1)} days`);
+    if (c.histManual) toast(`History synced — ${(recs.length * 2 / 60 / 24).toFixed(1)} days`);
+    try { checkReportAlert(id); } catch {}
   }
+  c.histManual = false;
   startPolling(id); render();
 }
 function startPolling(id) {
@@ -967,7 +1125,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab =
 const bindSeg = (sel, fn) => document.querySelectorAll(sel + ' button').forEach(b => b.onclick = () => { fn(b); render(); if (!$('fsView').classList.contains('hide')) drawFs(); });
 bindSeg('#metricSeg', b => metric = b.dataset.m); bindSeg('#rangeSeg', b => range = +b.dataset.r);
 bindSeg('#fsMetric', b => metric = b.dataset.m); bindSeg('#fsRange', b => range = +b.dataset.r);
-$('syncBtn').onclick = () => current && syncHistory(current);
+$('syncBtn').onclick = () => { const c = current && conns.get(current); if (c) c.histManual = true; current && syncHistory(current); };
 // keep the starter's own 2-minute log flowing in while connected, so the charts show every minute of a charge or drive
 // even when the app was in the background: every 30 min, or every 15 min while a charger is on
 setInterval(() => {
@@ -1220,6 +1378,7 @@ App.addListener('backButton', () => {
   if (!$('fsView').classList.contains('hide')) return closeFs();
   if (!$('scanSheet').classList.contains('hide')) { stopScan(); return $('scanSheet').classList.add('hide'); }
   if (!$('pickSheet').classList.contains('hide')) return $('pickSheet').classList.add('hide');
+  if (!$('reportSheet').classList.contains('hide')) return $('reportSheet').classList.add('hide');
   if (tab !== 'battery') { tab = 'battery'; return render(); }
   App.minimizeApp();
 });

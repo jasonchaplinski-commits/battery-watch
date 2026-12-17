@@ -262,3 +262,17 @@ body.guard #dimGuard{opacity:.6}
 .updBanner span{color:#b8c6d3;font-size:13px}
 .updBanner .updGo,.updBanner button{align-self:flex-start;background:#2f7de1;color:#fff;border:0;border-radius:999px;padding:8px 16px;font-size:14px;text-decoration:none}
 .updBanner .updX{position:absolute;right:10px;top:8px;background:none;padding:4px 8px;color:#8a96a3}
+.hdRight{display:flex;align-items:center;gap:8px}
+.gradeChip{min-width:44px;border-radius:999px;padding:3px 10px;font-size:15px;font-weight:700;border:1px solid #2c3842;background:#1c252d;color:#8a9aa6}
+.gradeChip.warn{background:#3a2c0c;border-color:#8a6516;color:#ffb020}
+.gradeChip.bad{background:#3a1416;border-color:#8a2a2e;color:#ff6b6b}
+.rcTop{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.rcBig{font-size:34px;font-weight:700;min-width:64px;text-align:center;border-radius:14px;padding:4px 8px;background:#1c252d}
+.rcVerdict{font-size:15px;line-height:1.35}
+.rcVerdict small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.rcRow{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid #222c35}
+.rcG{width:40px;height:40px;border-radius:10px;background:#1c252d;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px}
+.rcRow .t{flex:1;font-size:14px}.rcRow .t small{display:block;color:var(--muted);font-size:12px}
+.rcRow .v{font-size:13px;text-align:right;color:#c9d1d9}
+.rcFoot{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.45}
+.rcSeg{display:flex;gap:6px}.rcSeg button{border:0;border-radius:999px;padding:4px 12px;font-size:12px;background:#1c252d;color:var(--muted)}.rcSeg button.on{background:var(--accent);color:#04121c}
