@@ -276,3 +276,11 @@ body.guard #dimGuard{opacity:.6}
 .rcRow .v{font-size:13px;text-align:right;color:#c9d1d9}
 .rcFoot{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.45}
 .rcSeg{display:flex;gap:6px}.rcSeg button{border:0;border-radius:999px;padding:4px 12px;font-size:12px;background:#1c252d;color:var(--muted)}.rcSeg button.on{background:var(--accent);color:#04121c}
+.gradeChip.ok{color:var(--good)}
+.rcSub{font-size:12px;color:var(--muted);margin:14px 0 2px;text-transform:none}
+.rcBadge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600}
+.rcRow .v small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+.rcRow{cursor:pointer}.rcArrow{color:var(--muted);font-size:12px;width:12px}
+.rcMore{padding:4px 0 10px 52px;display:grid;gap:8px}.rcMore .pillBtn{justify-self:start}
+.rcNote{font-size:13px;color:#c9d1d9;line-height:1.45}.rcList{font-size:12px;color:#c9d1d9;line-height:1.7}
+.rcChart{width:100%}
