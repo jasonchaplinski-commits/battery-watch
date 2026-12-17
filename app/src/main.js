@@ -547,9 +547,15 @@ function wireReport(el, rep) {
   el.querySelectorAll('[data-rk]').forEach(r => r.onclick = () => { rcOpen[r.dataset.rk] = !rcOpen[r.dataset.rk]; render(); });
   el.querySelectorAll('[data-weak]').forEach(b => b.onclick = e => { e.stopPropagation(); crankSel = +b.dataset.weak; $('reportSheet').classList.add('hide'); $('toCranks').onclick(); });
   el.querySelectorAll('[data-goto]').forEach(b => b.onclick = e => { e.stopPropagation(); $('reportSheet').classList.add('hide');
-    if (b.dataset.goto === 'crank' || b.dataset.goto === 'strength') return $('toCranks').onclick();
-    if (b.dataset.goto === 'alt' || b.dataset.goto === 'vvc' || b.dataset.goto === 'drive') { tab = 'history'; metric = 'volt'; range = reportDays >= 14 ? 14 : 5; render(); return; }
-    tab = 'history'; metric = 'soc'; range = reportDays >= 14 ? 14 : 5; render(); setTimeout(() => window.scrollTo({ top: $('chartTitle').getBoundingClientRect().top + window.scrollY - 80, behavior: 'smooth' }), 50); });
+    const k = b.dataset.goto;
+    if (k === 'crank' || k === 'strength') return $('toCranks').onclick();
+    // drives and charging read best as voltage; drain and levels as SoC. Then scroll up to the chart.
+    metric = ['alt', 'vvc', 'drive'].includes(k) ? 'volt' : 'soc'; range = reportDays >= 14 ? 14 : 5; tab = 'history';
+    document.querySelectorAll('#metricSeg button').forEach(x => x.classList.toggle('on', x.dataset.m === metric));
+    document.querySelectorAll('#rangeSeg button').forEach(x => x.classList.toggle('on', +x.dataset.r === range));
+    render();
+    setTimeout(() => window.scrollTo({ top: Math.max(0, $('chartTitle').getBoundingClientRect().top + window.scrollY - 80), behavior: 'smooth' }), 60);
+  });
   drawRcCharts(el, rep);
 }
 function renderReport(d, m) {
