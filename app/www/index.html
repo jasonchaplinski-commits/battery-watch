@@ -87,6 +87,10 @@
       <canvas id="homeCrank" data-h="150"></canvas>
       <div class="small" id="homeCrankNote">Recorded starts load from the starter after it connects.</div>
     </div>
+    <div class="sec hide" id="reportHomeSec">
+      <div class="secHead tapHead" id="toReport"><span><i class="ic">🩺</i> Battery report card</span><span class="muted">›</span></div>
+      <div id="reportHome"></div>
+    </div>
   </section>
 
   <!-- STARTER TAB -->
@@ -117,7 +121,6 @@
 
   <!-- HISTORY TAB -->
   <section class="view hide" id="v-history">
-    <div class="sec hide" id="reportSec"><div class="reportBody" id="reportHist"></div></div>
     <div class="sec">
       <div class="secHead">
         <span id="chartTitle">Car battery</span>
@@ -137,6 +140,7 @@
       <canvas id="crankChart" data-h="170"></canvas>
       <div class="small">Recorded by the starter in 10 ms steps. A healthy start stays above 9.6 V.</div>
     </div>
+    <div class="sec hide" id="reportSec"><div class="reportBody" id="reportHist"></div></div>
     <div id="crankList"></div>
 
     <div class="sec">

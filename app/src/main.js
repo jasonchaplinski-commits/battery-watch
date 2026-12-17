@@ -379,10 +379,10 @@ function crankResist(r) {
   const pre = r.volts.slice(0, 4).slice().sort((a, b) => a - b)[1];
   if (!(pre > 11.5 && pre < 13.3)) return null;                   // not a clean rested start
   const rr = (pre - crankDip(r)) / r.peakA * 1000;                      // milliohms
-  return rr > 0.5 && rr < 60 ? rr : null;
+  return rr >= 2 && rr < 60 ? rr : null;                            // under 2 mΩ isn't a real car battery: a bad sample
 }
 function strengthBase(m) {
-  if (m.rBase) return m.rBase;
+  if (m.rBase && m.rBase >= 2) return m.rBase;
   const rs = realCranks(m).map(crankResist).filter(x => x != null);
   if (rs.length >= 5) { m.rBase = rs.slice(0, 5).sort((a, b) => a - b)[2]; return m.rBase; }
   return null;
@@ -437,10 +437,11 @@ function computeReport(d, m, days) {
           : `Fast-charged to ${(() => { const lo = Math.min(...maxes.filter(v => v >= 13.8)).toFixed(1), hi = Math.max(...maxes).toFixed(1); return lo === hi ? hi : lo + '–' + hi; })()} V on ${drives.length - noFast} of ${drives.length} drives · never over 15 V` });
       // a regular alternator sits around 13.8–14.7 V; smart charging spends real time in the 13.0–13.3 V fuel-saving band
       const all = drives.flat(), saving = all.filter(p => p.v < CHARGING_V).length / all.length, nis = isNissan(d);
-      const smart = saving >= 0.15;
+      const perDrive = drives.map(g => g.filter(p => p.v < CHARGING_V).length / g.length);
+      const smart = saving >= 0.10 || perDrive.filter(x => x >= 0.2).length >= 2;
       charging.push({ k: 'vvc', icon: '🔁', label: nis ? 'Nissan smart charging' : 'Charging style', lvl: null, how: 'Worked out from how much of each drive sits at 13.0–13.3 V.', 
         badge: smart ? (nis ? 'Working' : 'Smart') : (nis ? 'Not seen' : 'Regular'), val: '',
-        sub: smart ? `Switches to fuel-saving 13.0–13.3 V for ${Math.round(saving * 100)}% of driving${nis ? ', as designed' : ''}`
+        sub: smart ? `Switches to fuel-saving 13.0–13.3 V on ${perDrive.filter(x => x >= 0.2).length} of ${drives.length} drives${nis ? ', as designed' : ''}`
           : `Steady ${Math.min(...maxes).toFixed(1)}–${Math.max(...maxes).toFixed(1)} V while driving: a regular alternator${nis ? '. Unusual for a Nissan with smart charging' : ''}`, smart });
     } else charging.push({ k: 'alt', icon: '⚙️', label: 'Alternator / charging', lvl: null, badge: '—', val: '', sub: 'Checked on your next drive (10 min+)' });
   }
@@ -552,18 +553,32 @@ function wireReport(el, rep) {
   drawRcCharts(el, rep);
 }
 function renderReport(d, m) {
-  if (!d || !m) { $('gradeChip').classList.add('hide'); $('reportSec').classList.add('hide'); return; }
+  if (!d || !m) { $('gradeChip').classList.add('hide'); $('reportSec').classList.add('hide'); $('reportHomeSec').classList.add('hide'); return; }
   const chip = $('gradeChip'), r14 = computeReport(d, m, 14);
   chip.classList.toggle('hide', !r14.have);
   chip.textContent = { good: '✓', warn: '!', bad: '✕', none: '…' }[r14.chip];
   chip.classList.toggle('warn', r14.chip === 'warn'); chip.classList.toggle('bad', r14.chip === 'bad'); chip.classList.toggle('ok', r14.chip === 'good');
   const rep = computeReport(d, m, reportDays);
   if (tab === 'history') { $('reportSec').classList.remove('hide'); $('reportHist').innerHTML = reportHTML(rep); wireReport($('reportHist'), rep); }
+  if (tab === 'battery') {
+    $('reportHomeSec').classList.toggle('hide', !r14.have);
+    if (r14.have) {
+      const [ac, ab] = LVL[r14.lvl], icon = { good: '✓', warn: '!', bad: '✕', none: '…' }[r14.lvl];
+      const flags = [...r14.health, ...r14.charging, ...r14.fixes].filter(x => x.lvl === 'warn' || x.lvl === 'bad');
+      $('reportHome').innerHTML = `<div class="rcTop"><div class="rcBig" style="color:${ac};background:${ab}">${icon}</div><div class="rcVerdict">${esc(r14.answer)}<small>${esc(r14.why)}</small></div></div>` +
+        (flags.length ? flags.map(f => { const [c, b] = LVL[f.lvl]; return `<div class="rcRow" data-full="1"><div class="rcG" style="color:${c}">${f.icon}</div><div class="t">${esc(f.label)}<small>${esc(f.sub)}</small></div><div class="v"><span class="rcBadge" style="color:${c};background:${b}">${esc(f.badge)}</span></div></div>`; }).join('')
+          : `<div class="rcFoot">All checks look normal for the last 14 days.</div>`) +
+        `<button class="pillBtn sm" data-full="1" style="margin-top:8px">See full report ›</button>`;
+      $('reportHome').querySelectorAll('[data-full]').forEach(b => b.onclick = openFullReport);
+    }
+  }
   if (!$('reportSheet').classList.contains('hide')) { $('reportSheetBody').innerHTML = reportHTML(rep); wireReport($('reportSheetBody'), rep); }
 }
 // sessions saved before this version: join a charger pause to the charge before it right away
 devices.forEach(d => { try { const m = meta(d.id); if (m.chg && !m.chg.merged) { mergeChargeSession(m); saveMeta(d.id, m); } } catch {} });
-$('gradeChip').onclick = () => { $('reportSheet').classList.remove('hide'); render(); };
+function openFullReport() { tab = 'history'; render(); setTimeout(() => { const el = $('reportSec'); window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 70, behavior: 'smooth' }); }, 60); }
+$('gradeChip').onclick = () => { tab = 'battery'; render(); setTimeout(() => { const el = $('reportHomeSec'); window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 70, behavior: 'smooth' }); }, 60); };
+$('toReport').onclick = openFullReport;
 $('reportClose').onclick = () => $('reportSheet').classList.add('hide');
 // tell the driver when the grade drops (checked after each history sync)
 function checkReportAlert(id) {
@@ -716,13 +731,13 @@ function renderCranks(d, m) {
   if (!list.length) return;
   const sel = list.find(r => r.t === crankSel) || list[list.length - 1];
   $('crankWhen').textContent = fmtDT(sel.t);
-  const ok = sel.minV >= 9.6, hk = isHookup(m, sel);
+  const ok = crankDip(sel) >= 9.6, hk = isHookup(m, sel);
   $('crankVerdict').textContent = hk ? '🔌 Charger hooked up' : ok ? '✓ Strong' : '! Weak'; $('crankVerdict').style.color = hk ? 'var(--muted)' : ok ? 'var(--good)' : 'var(--warn)';
   drawCrank($('crankChart'), sel);
   $('crankList').innerHTML = list.slice().reverse().map(r => `<div class="crankItem${r.t === sel.t ? ' sel' : ''}" data-t="${r.t}">
-    <div class="secHead"><span>${fmtDT(r.t)}</span><span style="color:${isHookup(m, r) ? 'var(--muted)' : r.minV >= 9.6 ? 'var(--good)' : 'var(--warn)'}">${isHookup(m, r) ? '🔌 Charger hooked up' : r.minV >= 9.6 ? '✓ Strong' : '! Weak'} ›</span></div>
+    <div class="secHead"><span>${fmtDT(r.t)}</span><span style="color:${isHookup(m, r) ? 'var(--muted)' : crankDip(r) >= 9.6 ? 'var(--good)' : 'var(--warn)'}">${isHookup(m, r) ? '🔌 Charger hooked up' : crankDip(r) >= 9.6 ? '✓ Strong' : '! Weak'} ›</span></div>
     <div class="g3"><div class="gt c-good"><div class="lbl">Discharge current</div><div class="v">${r.peakA != null ? r.peakA + 'A' : '—'}</div></div>
-    <div class="gt c-temp"><div class="lbl">Lowest dip</div><div class="v">${r.minV.toFixed(2)}v</div></div>
+    <div class="gt c-temp"><div class="lbl">Lowest held</div><div class="v">${crankDip(r).toFixed(2)}v</div></div>
     <div class="gt c-volt"><div class="lbl">Cranking voltage</div><div class="v">${r.crankV != null ? r.crankV.toFixed(2) + 'v' : '—'}</div></div></div></div>`).join('');
   $('crankList').querySelectorAll('[data-t]').forEach(el => el.onclick = () => { crankSel = +el.dataset.t; render(); window.scrollTo({ top: $('crankCard').offsetTop - 70, behavior: 'smooth' }); });
 }
@@ -730,7 +745,7 @@ function renderHomeCrank(d, m) {
   const list = m ? realCranks(m) : [], sel = list[list.length - 1];
   if (!sel) { setupCanvas($('homeCrank')); $('homeCrankNote').textContent = 'Recorded starts load from the starter after it connects.'; return; }
   drawCrank($('homeCrank'), sel);
-  $('homeCrankNote').textContent = `${fmtDT(sel.t)} · ${sel.peakA != null ? sel.peakA + ' A · ' : ''}lowest ${sel.minV.toFixed(2)} V · ${crankDip(sel) >= 9.6 ? 'strong start' : 'weak start'}`;
+  $('homeCrankNote').textContent = `${fmtDT(sel.t)} · ${sel.peakA != null ? sel.peakA + ' A · ' : ''}held ${crankDip(sel).toFixed(2)} V · ${crankDip(sel) >= 9.6 ? 'strong start' : 'weak start'}`;
 }
 function drawCrank(canvas, sel) {
   // voltage (left axis) and starter-pack current (right axis), 10 ms per sample, like Ancel's
@@ -940,6 +955,11 @@ function trackCharger(id, r, m) {
     const w4 = buf.filter(p => now - p.t <= 4 * 60000);
     if (r.volt < RUN_V && w4.length >= 6 && w4[0].t <= now - 3 * 60000 && w4[0].v - r.volt >= 0.08 && w4.every((p, i) => !i || p.v <= w4[i - 1].v + 0.02)) {
       endCharger(m, w4[0].t); return false;
+    }
+    // or: under 13 V for 5 minutes and not climbing (right after a charger shuts off the voltage drops, then levels out)
+    const w5 = buf.filter(p => now - p.t <= 5 * 60000);
+    if (r.volt < RUN_V && w5.length >= 5 && w5[0].t <= now - 4 * 60000 && w5.every(p => p.v < RUN_V) && r.volt <= w5[0].v + 0.02) {
+      const lastHi = buf.slice().reverse().find(p => p.v >= RUN_V); endCharger(m, lastHi ? lastHi.t : w5[0].t); return false;
     }
     c.peak = Math.max(c.peak, r.volt);
     if (c.stage !== 'float') c.stage = r.volt >= ABSORB_V ? 'absorb' : (c.peak >= ABSORB_V && r.volt <= c.peak - 0.4 && r.volt >= 12.9) ? 'float' : c.stage === 'absorb' ? 'absorb' : 'bulk';
