@@ -233,7 +233,7 @@ function render() {
   $('vehName').textContent = d ? d.name : 'Battery Watch';
   const m = d ? meta(d.id) : null;
   $('vehSub').textContent = !d ? 'Add a vehicle in Devices' : (status[d.id] || (live ? 'Connected · live' : m.last ? 'Last reading ' + ago(m.last.t) : 'Not connected')) ;
-  if (tab === 'battery') { renderBattery(d, m, live); renderDrive(d, m, live); renderHomeCrank(d, m); if (d) renderChargeCard(d, m); else $('chgSec').classList.add('hide'); }
+  if (tab === 'battery') { try { renderVisit(d, m); } catch (e) { console.error(e); $('visitCard').classList.add('hide'); } renderBattery(d, m, live); renderDrive(d, m, live); renderHomeCrank(d, m); if (d) renderChargeCard(d, m); else $('chgSec').classList.add('hide'); }
   try { renderReport(d, m); } catch (e) { console.error(e); }
   if (tab !== 'history') $('reportSec').classList.add('hide');
   if (tab === 'starter') renderStarter(d, m, live);
@@ -242,6 +242,56 @@ function render() {
   if (tab === 'settings') renderSettings();
 }
 
+/* ---------- "Since you last checked": what happened while the app was closed, in one sentence ---------- */
+let appVisible = true;
+const visitFrom = {};                                   // per vehicle: when the app last showed it (before this visit)
+devices.forEach(d => { visitFrom[d.id] = store.get('bw_seen_' + d.id, null); });
+function markSeen() { if (appVisible && current) store.set('bw_seen_' + current, Date.now()); }
+setInterval(markSeen, 60000);
+App.addListener('pause', () => { markSeen(); appVisible = false; });
+App.addListener('resume', () => { appVisible = true; devices.forEach(d => { visitFrom[d.id] = store.get('bw_seen_' + d.id, null); }); render(); setTimeout(markSeen, 120000); });
+setTimeout(markSeen, 120000);                           // keep the old "last seen" long enough to show this visit's card
+function visitSummary(d, m) {
+  const from = visitFrom[d.id], now = Date.now();
+  if (!from || now - from < 8 * HOUR || store.get('bw_visit_dismiss_' + d.id, 0) === from) return null;
+  const s = histSeries(loadHist(d.id)).concat((liveBuf[d.id] || []).map(p => ({ t: p.t, v: p.v }))).filter(p => p.t >= from - 6 * HOUR).sort((a, b) => a.t - b.t);
+  if (s.length < 20) return null;
+  const sess = chargeSessions(m);
+  const inWin = s.filter(p => p.t >= from);
+  // drives and charges in between
+  let drives = 0; for (let i = 1; i < inWin.length; i++) if (inWin[i].v >= RUN_V && inWin[i - 1].v < RUN_V && !sess.some(x => inWin[i].t >= x.start - 10 * 60000 && inWin[i].t <= x.end)) drives++;
+  const charged = sess.some(x => x.end >= from || (m.chg && true));
+  // quiet part: 6 h after the last drive, 12 h after a charger
+  const runT = s.filter(p => p.v >= RUN_V).map(p => p.t), lastRun = t => { let b = null; for (const x of runT) { if (x <= t) b = x; else break; } return b; };
+  const chgEnds = sess.map(x => x.end);
+  const quiet = p => { const r = lastRun(p.t); const c = Math.max(-Infinity, ...chgEnds.filter(e => e <= p.t)); return (r == null || p.t - r >= 6 * HOUR) && (!isFinite(c) || p.t - c >= 12 * HOUR) && p.v < RUN_V; };
+  const q = inWin.filter(quiet);
+  const hrs = Math.round((now - from) / HOUR);
+  const base = { from, hrs, drives, charged };
+  if (m.chg) return { ...base, kind: 'info', title: `Away ${hrs} h · on the charger now`, line: 'The charge session below has the details.' };
+  if (q.length < 10 || q[q.length - 1].t - q[0].t < 5 * HOUR) {
+    const why = charged ? 'it was charged' : drives ? `it was driven ${drives === 1 ? 'once' : drives + ' times'}` : 'there wasn\'t enough quiet time';
+    return { ...base, kind: 'info', title: `Away ${hrs} h`, line: `Too soon to judge drain: ${why}. Check again after a night parked.` };
+  }
+  const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  const v0 = med(q.slice(0, 5).map(p => p.v)), v1 = med(q.slice(-5).map(p => p.v));
+  const s0 = socFromVolt(v0, d.type), s1 = socFromVolt(v1, d.type), span = q[q.length - 1].t - q[0].t;
+  const loss = Math.max(0, s0 - s1), perDay = loss / span * DAY, mA = Math.round(perDay / 100 * batAh(d) / 24 * 1000 / 10) * 10;
+  const times = perDay / 1.5;                            // normal parked loss ≈ 1–2% a day
+  const high = perDay >= 4 && loss >= 2;
+  const lo = q.reduce((a, p) => p.v < a.v ? p : a);
+  return { ...base, kind: high ? 'warn' : 'good', title: `Parked ${Math.round(span / HOUR)} h quiet · battery ${s0}% → ${s1}%`,
+    line: high ? `That's about ${times >= 2.5 ? Math.round(times) + ' times' : 'twice'} the normal drop for that long. Something may be drawing power.` : loss < 1 ? 'No real drop. Normal for a parked truck.' : 'A normal drop for that long.',
+    chips: [drives ? `${drives} drive${drives > 1 ? 's' : ''} before` : 'No drives', charged ? 'Charged in between' : null, `Lowest ${socFromVolt(lo.v, d.type)}% at ${new Date(lo.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`, high ? `≈ ${mA} mA` : null].filter(Boolean) };
+}
+function renderVisit(d, m) {
+  const el = $('visitCard'); const v = d && m ? visitSummary(d, m) : null;
+  el.classList.toggle('hide', !v); if (!v) return;
+  el.className = 'visit ' + v.kind;
+  el.innerHTML = `<div class="vHead"><span>Since you last checked · ${esc(fmtWhen(v.from))}</span><button class="vX" aria-label="Dismiss">✕</button></div>
+    <div class="vTitle">${esc(v.title)}</div><div class="vLine">${esc(v.line)}</div>${(v.chips || []).length ? `<div class="vChips">${v.chips.map(c => `<span>${esc(c)}</span>`).join('')}</div>` : ''}`;
+  el.querySelector('.vX').onclick = () => { store.set('bw_visit_dismiss_' + d.id, v.from); render(); };
+}
 function renderBattery(d, m, live) {
   if (!d) { setNote('Go to Devices → Add Device.'); return; }
   const r = m.last, st = r && batteryState(d, m);
@@ -353,7 +403,7 @@ function nightlyDrain(rp, cut, type) {
   // curve's slope at that voltage (fitting rounded %s would turn one 0.01 V step into several % a day)
   const byDay = {};
   for (let i = 0, j; i < rp.length; i = j) {
-    for (j = i + 1; j < rp.length && rp[j].t - rp[j - 1].t <= 10 * 60000; j++);
+    for (j = i + 1; j < rp.length && rp[j].t - rp[j - 1].t <= 10 * 60000 && new Date(rp[j].t).toDateString() === new Date(rp[i].t).toDateString(); j++);   // one calendar day at a time, so days parked in a row count as separate nights
     const seg = rp.slice(i, j); if (seg.length < 10) continue;
     const span = seg[seg.length - 1].t - seg[0].t; if (span < 5 * HOUR || seg[seg.length - 1].t < cut) continue;
     const n = seg.length, mt = seg.reduce((a, p) => a + p.t, 0) / n, mv = seg.reduce((a, p) => a + p.v, 0) / n;
@@ -477,14 +527,15 @@ function computeReport(d, m, days) {
     let status, lvl;
     if (!anyHi) { status = 'Normal'; lvl = 'good'; }
     else if (last2.length === 2 && !last2.some(hi)) { status = 'Cleared up'; lvl = 'good'; }
-    else if (nights.slice(-3).every(hi)) { status = 'Ongoing'; lvl = 'warn'; }
+    else if (nights.filter(hi).length >= 0.6 * nights.length || nights.slice(-3).every(hi)) { status = 'Ongoing'; lvl = 'warn'; }
+    else if (nights.filter(hi).length === 1) { status = 'Just once'; lvl = 'good'; }
     else { status = 'Comes and goes'; lvl = 'warn'; }
     const med = a => { const b = a.slice().sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
     const typical = med(nights.map(q => q.rate)), his = nights.filter(hi);
-    const r = `About ${typical < 1 ? '<1' : Math.round(typical)}% a day (typical of ${nights.length} night${nights.length > 1 ? 's' : ''})${his.length ? ` · high on ${his.length}` : ''}`;
-    const msg = { Normal: 'Normal for a parked truck.', 'Cleared up': 'High for a while, then normal. Looks like a one-time drain (a light or door left on).', Ongoing: `Something stays on while parked. Try unplugging the ${d.model || 'starter'} for 2 nights to rule it out.`, 'Comes and goes': 'High on some nights only: something that sometimes stays on (a door, light or module).' }[status];
+    const r = his.length ? `Drawn more than normal on ${his.length} of the last ${nights.length} night${nights.length > 1 ? 's' : ''} · typical ${Math.round(typical)}% a day` : `Normal on all ${nights.length} night${nights.length > 1 ? 's' : ''} · about ${typical < 1 ? '<1' : Math.round(typical)}% a day`;
+    const msg = { Normal: 'Normal for a parked truck.', 'Cleared up': 'High for a while, then normal. Looks like a one-time drain (a light or door left on).', Ongoing: `Steady, not a one-off: something stays on most nights. Try unplugging the ${d.model || 'starter'} for 2 nights to rule it out.`, 'Comes and goes': 'High on some nights only: something that sometimes stays on (a door, light or module).', 'Just once': `One high night (${his.length ? fmtDay(his[0].t) : ''}), the rest normal: probably something left on that night.` }[status];
     const avgR = med(nights.slice(-5).map(q => q.rate)), mA = Math.round(avgR / 100 * batAh(d) / 24 * 1000 / 10) * 10;
-    fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl, mA, how: 'Measured only on quiet stretches: 6 h after driving and 12 h after a charger, 5 h or longer. One night is about ±2–3% a day, so the typical night counts most. A mechanic\'s draw test gives the exact mA.',  badge: status === 'Normal' ? 'Normal' : status === 'Cleared up' ? 'Cleared' : 'Watch', val: status, sub: `${r} · normal is 1–2%`, note: `${msg} Typical recent night ≈ ${mA} mA on a ${batAh(d)} Ah battery (a parked vehicle normally draws 20–50 mA).`, nights });
+    fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl, mA, how: 'Measured only on quiet stretches: 6 h after driving and 12 h after a charger, 5 h or longer. One night is about ±2–3% a day, so the typical night counts most. A mechanic\'s draw test gives the exact mA.',  badge: status === 'Normal' ? 'Normal' : status === 'Cleared up' ? 'Cleared' : status === 'Just once' ? 'Once' : 'Watch', val: status, sub: `${r} · normal is 1–2%`, note: `${msg} Typical recent night ≈ ${mA} mA on a ${batAh(d)} Ah battery (a parked vehicle normally draws 20–50 mA).`, nights });
   } else fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl: null, badge: '—', val: '', sub: 'Needs a quiet night: 6 h after driving (12 h after a charger), then 5 h+', nights: [] });
   // ----- things to fix: got low -----
   if (rpw.length) {
