@@ -368,6 +368,10 @@ const fmtWhen = t => fmtDay(t) + ', ' + new Date(t).toLocaleTimeString([], { hou
 // A start is a free load test: how far the battery's voltage falls for the current drawn ≈ its internal resistance.
 // The BS300's recorded current may be only part of what the starter pulls (the pack helps), so this is used as
 // "compared with this battery's own usual", not as an absolute CCA number.
+// Where the starter's negative lead is clamped. On a fender or frame ground the heavy current of a start also flows
+// through the ground cable, so a start reads about 0.3–0.6 V lower than at the battery post: lower the lines to match.
+const onChassis = d => !!(d && d.ground === 'chassis');
+const weakV = d => onChassis(d) ? 9.2 : 9.6, poorV = d => onChassis(d) ? 8.6 : 9.0;
 const isNissan = d => /nissan|frontier|titan|rogue|altima|sentra|maxima|murano|pathfinder|armada|kicks|versa|xterra|infiniti/i.test((d && (d.name + ' ' + (d.vehicle || ''))) || '');
 // lowest voltage a start held for at least ~30 ms: testers ignore the split-second spike when the starter engages
 function crankDip(r) {
@@ -401,12 +405,13 @@ function computeReport(d, m, days) {
     const weak = cr.reduce((a, r) => r.minV < a.minV ? r : a), half = Math.floor(cr.length / 2);
     const mean = a => a.reduce((x, r) => x + r.minV, 0) / a.length;
     const slide = cr.length >= 4 ? mean(cr.slice(0, half)) - mean(cr.slice(half)) : 0;
-    const warmLow = cr.filter(r => r.minV < 9.6 && (r.tc == null || r.tc >= 10)).length;   // weak even when not cold
-    const veryLow = cr.filter(r => r.minV < 9.0).length;
-    crankLvl = veryLow >= 2 ? 'bad' : (warmLow >= 1 || slide >= 0.3 || weak.minV < 9.6) ? 'warn' : 'good';
+    const W = weakV(d), P = poorV(d);
+    const warmLow = cr.filter(r => r.minV < W && (r.tc == null || r.tc >= 10)).length;   // weak even when not cold
+    const veryLow = cr.filter(r => r.minV < P).length;
+    crankLvl = veryLow >= 2 ? 'bad' : (warmLow >= 1 || slide >= 0.3 || weak.minV < W) ? 'warn' : 'good';
     const trend = slide >= 0.3 ? 'Getting weaker' : slide <= -0.3 ? 'Improving' : 'Steady';
     const cold = weak.tc != null && weak.tc < 10 ? `, cold morning (${fmtT(weak.tc)})` : weak.tc != null ? ` (${fmtT(weak.tc)})` : '';
-    health.push({ k: 'crank', icon: '⚡', label: 'Starting power', lvl: crankLvl, how: 'Standard rule: the 9.6 V line shop load testers use. Cold mornings dip lower.',  badge: crankLvl === 'good' ? 'Good' : crankLvl === 'warn' ? 'Weak' : 'Poor', val: trend,
+    health.push({ k: 'crank', icon: '⚡', label: 'Starting power', lvl: crankLvl, how: onChassis(d) ? 'Standard 9.6 V load-test line, lowered to 9.2 V because the starter is grounded to the fender or frame (the ground cable drops a few tenths during a start). Cold mornings dip lower.' : 'Standard rule: the 9.6 V line shop load testers use, measured at the battery post. Cold mornings dip lower.',  badge: crankLvl === 'good' ? 'Good' : crankLvl === 'warn' ? 'Weak' : 'Poor', val: trend,
       sub: `Weakest ${weak.minV.toFixed(2)} V held · ${fmtWhen(weak.t)}${cold}${weak.rawMin < weak.minV - 0.5 ? ` (split-second dip to ${weak.rawMin.toFixed(1)} V ignored)` : ''}`, weakT: weak.t, series: cr.map(r => ({ t: r.t, v: r.minV, weak: r.t === weak.t })) });
   } else health.push({ k: 'crank', icon: '⚡', label: 'Starting power', lvl: null, badge: '—', val: '', sub: 'No engine starts recorded yet' });
   // ----- battery health: strength (voltage drop per amp, against its own usual) -----
@@ -503,7 +508,7 @@ function computeReport(d, m, days) {
   if (altLvl === 'bad' || altLvl === 'warn') why += altLvl === 'bad' ? ' Alternator: have it checked now.' : ' Alternator: worth a test.';
   const fixWarn = fixes.some(f => f.lvl === 'warn') || altLvl === 'warn';
   const chip = (lvl === 'bad' || altLvl === 'bad') ? 'bad' : (lvl === 'warn' || fixWarn) ? 'warn' : lvl === 'none' && !fixWarn ? 'none' : 'good';
-  const rep = { days, answer, why, lvl, chip, health, charging, fixes, info, have: s.length > 0 };
+  const rep = { days, answer, why, lvl, chip, health, charging, fixes, info, have: s.length > 0, weakV: weakV(d) };
   reportCache[key] = { rep, synced: h && h.synced, at: Date.now(), nCh: (m.chgHist || []).length, nCr: (m.cranks || []).length };
   return rep;
 }
@@ -542,8 +547,8 @@ function drawRcCharts(el, rep) {
   } }
   const ck = all.find(r => r.k === 'crank'), cc = ck && el.querySelector('#rcc-crank');
   if (cc && ck.series) { const { x, w, h } = setupCanvas(cc), sr = ck.series;
-    const lo = Math.min(9.2, ...sr.map(p => p.v)) - 0.1, hi = Math.max(10.6, ...sr.map(p => p.v)) + 0.1, Y = v => 8 + (h - 26) * (hi - v) / (hi - lo), X = i => 14 + i * ((w - 28) / Math.max(1, sr.length - 1));
-    x.strokeStyle = 'rgba(255,107,107,.6)'; x.setLineDash([3, 3]); x.beginPath(); x.moveTo(0, Y(9.6)); x.lineTo(w, Y(9.6)); x.stroke(); x.setLineDash([]); x.fillStyle = '#ff6b6b'; x.fillText('9.6 V weak line', 4, Y(9.6) + 12);
+    const lo = Math.min((rep.weakV || 9.6) - 0.4, ...sr.map(p => p.v)) - 0.1, hi = Math.max(10.6, ...sr.map(p => p.v)) + 0.1, Y = v => 8 + (h - 26) * (hi - v) / (hi - lo), X = i => 14 + i * ((w - 28) / Math.max(1, sr.length - 1));
+    x.strokeStyle = 'rgba(255,107,107,.6)'; x.setLineDash([3, 3]); x.beginPath(); const WL = rep.weakV || 9.6; x.moveTo(0, Y(WL)); x.lineTo(w, Y(WL)); x.stroke(); x.setLineDash([]); x.fillStyle = '#ff6b6b'; x.fillText(WL.toFixed(1) + ' V weak line', 4, Y(WL) + 12);
     x.strokeStyle = '#2f7de1'; x.lineWidth = 2; x.beginPath(); sr.forEach((p, i) => i ? x.lineTo(X(i), Y(p.v)) : x.moveTo(X(i), Y(p.v))); x.stroke();
     sr.forEach((p, i) => { x.fillStyle = p.weak ? '#ffb020' : '#2f7de1'; x.beginPath(); x.arc(X(i), Y(p.v), p.weak ? 5 : 3, 0, 7); x.fill(); });
   }
@@ -743,11 +748,12 @@ function renderCranks(d, m) {
   if (!list.length) return;
   const sel = list.find(r => r.t === crankSel) || list[list.length - 1];
   $('crankWhen').textContent = fmtDT(sel.t);
-  const ok = crankDip(sel) >= 9.6, hk = isHookup(m, sel);
+  const ok = crankDip(sel) >= weakV(d), hk = isHookup(m, sel);
   $('crankVerdict').textContent = hk ? '🔌 Charger hooked up' : ok ? '✓ Strong' : '! Weak'; $('crankVerdict').style.color = hk ? 'var(--muted)' : ok ? 'var(--good)' : 'var(--warn)';
   drawCrank($('crankChart'), sel);
+  $('crankCap').textContent = `Recorded by the starter in 10 ms steps. A healthy start stays above ${weakV(d).toFixed(1)} V${onChassis(d) ? ' (fender or frame ground)' : ''}.`;
   $('crankList').innerHTML = list.slice().reverse().map(r => `<div class="crankItem${r.t === sel.t ? ' sel' : ''}" data-t="${r.t}">
-    <div class="secHead"><span>${fmtDT(r.t)}</span><span style="color:${isHookup(m, r) ? 'var(--muted)' : crankDip(r) >= 9.6 ? 'var(--good)' : 'var(--warn)'}">${isHookup(m, r) ? '🔌 Charger hooked up' : crankDip(r) >= 9.6 ? '✓ Strong' : '! Weak'} ›</span></div>
+    <div class="secHead"><span>${fmtDT(r.t)}</span><span style="color:${isHookup(m, r) ? 'var(--muted)' : crankDip(r) >= weakV(d) ? 'var(--good)' : 'var(--warn)'}">${isHookup(m, r) ? '🔌 Charger hooked up' : crankDip(r) >= weakV(d) ? '✓ Strong' : '! Weak'} ›</span></div>
     <div class="g3"><div class="gt c-good"><div class="lbl">Discharge current</div><div class="v">${r.peakA != null ? r.peakA + 'A' : '—'}</div></div>
     <div class="gt c-temp"><div class="lbl">Lowest held</div><div class="v">${crankDip(r).toFixed(2)}v</div></div>
     <div class="gt c-volt"><div class="lbl">Cranking voltage</div><div class="v">${r.crankV != null ? r.crankV.toFixed(2) + 'v' : '—'}</div></div></div></div>`).join('');
@@ -757,7 +763,7 @@ function renderHomeCrank(d, m) {
   const list = m ? realCranks(m) : [], sel = list[list.length - 1];
   if (!sel) { setupCanvas($('homeCrank')); $('homeCrankNote').textContent = 'Recorded starts load from the starter after it connects.'; return; }
   drawCrank($('homeCrank'), sel);
-  $('homeCrankNote').textContent = `${fmtDT(sel.t)} · ${sel.peakA != null ? sel.peakA + ' A · ' : ''}held ${crankDip(sel).toFixed(2)} V · ${crankDip(sel) >= 9.6 ? 'strong start' : 'weak start'}`;
+  $('homeCrankNote').textContent = `${fmtDT(sel.t)} · ${sel.peakA != null ? sel.peakA + ' A · ' : ''}held ${crankDip(sel).toFixed(2)} V · ${crankDip(sel) >= weakV(d) ? 'strong start' : 'weak start'}`;
 }
 function drawCrank(canvas, sel) {
   // voltage (left axis) and starter-pack current (right axis), 10 ms per sample, like Ancel's
@@ -810,7 +816,7 @@ function renderSettings() {
 function fillEdit() {
   const d = dev(editing); if (!d) return;
   $('editTitle').textContent = d.name; $('editSerial').textContent = 'Serial ' + serial(d.id);
-  $('nameIn').value = d.name; $('nameIn').dataset.for = d.id; $('typeIn').value = d.type || 'flooded'; $('installIn').value = d.installed || ''; $('chgAmpsIn').value = String(chgAmps(d)); $('batAhIn').value = String(batAh(d));
+  $('nameIn').value = d.name; $('nameIn').dataset.for = d.id; $('typeIn').value = d.type || 'flooded'; $('installIn').value = d.installed || ''; $('chgAmpsIn').value = String(chgAmps(d)); $('batAhIn').value = String(batAh(d)); $('groundIn').value = d.ground || 'post';
   $('delConfirm').classList.add('hide'); $('delBtn').classList.remove('hide');
 }
 document.querySelectorAll('#unitSeg button').forEach(b => b.onclick = () => { store.set('bw_unit', b.dataset.u); render(); });
@@ -823,6 +829,7 @@ $('alHi').oninput = () => { if (+$('alHi').value <= +$('alLo').value) $('alHi').
 Object.keys(AL_DEF).forEach(k => $('al_' + k).onchange = () => { store.set('bw_al_' + k, $('al_' + k).value === '1'); if ($('al_' + k).value === '1') notifySetup(); });
 $('bgIn').onchange = () => { store.set('bw_bg', $('bgIn').value === '1'); updateBg(); };
 $('chgAmpsIn').onchange = () => { const d = dev(editing); if (!d) return; d.chgAmps = +$('chgAmpsIn').value; store.set('bw_devices', devices); render(); };
+$('groundIn').onchange = () => { const d = dev(editing); if (!d) return; d.ground = $('groundIn').value; store.set('bw_devices', devices); Object.keys(reportCache).forEach(k => delete reportCache[k]); toast(d.ground === 'chassis' ? 'Weak-start line set to 9.2 V for this vehicle' : 'Weak-start line set to 9.6 V for this vehicle'); render(); };
 $('batAhIn').onchange = () => { const d = dev(editing); if (!d) return; d.batAh = +$('batAhIn').value; store.set('bw_devices', devices); Object.keys(reportCache).forEach(k => delete reportCache[k]); render(); };
 $('chgBtn').onclick = () => {
   const id = current, m = meta(id); if (!m.last) return;
@@ -1145,7 +1152,7 @@ function finishCranks(id) {
     const known = new Set(have.keys());
     recs.forEach(r => have.set(r.t, r));
     m.cranks = [...have.values()].sort((a, b) => a.t - b.t).slice(-20);
-    { const d = dev(id), fresh = recs.filter(r => !known.has(r.t) && Date.now() - r.t < 2 * HOUR && !isHookup(m, r) && crankDip(r) < 9.6);
+    { const d = dev(id), fresh = recs.filter(r => !known.has(r.t) && Date.now() - r.t < 2 * HOUR && !isHookup(m, r) && crankDip(r) < weakV(dev(id)));
       if (fresh.length && m.crankSince) sendAlert('weak', id, m, 'Weak start' + (d ? ' · ' + d.name : ''), `The battery held only ${crankDip(fresh[fresh.length - 1]).toFixed(2)} V while starting. Check the battery soon.`, 0); }
     m.crankSince = m.cranks[m.cranks.length - 1].t + 1000;
   } else if (!m.crankSince) m.crankSince = Date.now() - 30 * DAY;

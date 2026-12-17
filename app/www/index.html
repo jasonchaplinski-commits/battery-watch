@@ -138,7 +138,7 @@
       <div class="secHead"><span>Engine start · <span id="crankWhen"></span></span><span id="crankVerdict"></span></div>
       <div class="legend"><span><i style="background:#38bdf8"></i>Battery voltage</span><span><i style="background:#ffa53d"></i>Starter current</span></div>
       <canvas id="crankChart" data-h="170"></canvas>
-      <div class="small">Recorded by the starter in 10 ms steps. A healthy start stays above 9.6 V.</div>
+      <div class="small" id="crankCap">Recorded by the starter in 10 ms steps. A healthy start stays above 9.6 V.</div>
     </div>
     <div class="sec hide" id="reportSec"><div class="reportBody" id="reportHist"></div></div>
     <div id="crankList"></div>
@@ -179,6 +179,8 @@
       <label class="field"><span>Battery type (on the battery label)</span>
         <select id="typeIn"><option value="flooded">Regular flooded lead-acid</option><option value="efb">EFB</option><option value="agm">AGM</option></select></label>
       <label class="field"><span>Battery installed (month)</span><input id="installIn" type="month"></label>
+      <div class="setRow"><span><b>Starter's negative lead goes to</b><small>Fender or frame reads starts a little low, so the weak line drops to 9.2 V</small></span>
+        <select id="groundIn" class="mini"><option value="post">Battery post</option><option value="chassis">Fender or frame</option></select></div>
       <div class="setRow"><span><b>Battery size</b><small>Amp-hours (Ah) on the battery label. Not sure? Leave 60. Used for charge estimates and drain in amps</small></span>
         <select id="batAhIn" class="mini"><option value="40">40 Ah</option><option value="45">45 Ah</option><option value="50">50 Ah</option><option value="55">55 Ah</option><option value="60">60 Ah</option><option value="65">65 Ah</option><option value="70">70 Ah</option><option value="75">75 Ah</option><option value="80">80 Ah</option><option value="90">90 Ah</option><option value="100">100 Ah</option></select></div>
       <div class="setRow"><span><b>Battery charger</b><small>The amp setting you charge this vehicle at</small></span>
@@ -204,7 +206,7 @@
       <div class="setRow"><span><b>Car battery low</b><small>Rested level drops under your warning %</small></span><select id="al_low" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
       <div class="setRow"><span><b>Charged</b><small>Plug-in charger reaches your charged %</small></span><select id="al_full" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
       <div class="setRow"><span><b>Charger finished</b><small>Charger drops to float: time to unplug</small></span><select id="al_chgdone" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
-      <div class="setRow"><span><b>Weak start</b><small>A start dips under 9.6 V</small></span><select id="al_weak" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
+      <div class="setRow"><span><b>Weak start</b><small>A start dips under the weak line (9.6 V, or 9.2 V on a fender ground)</small></span><select id="al_weak" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
       <div class="setRow"><span><b>Power draw while parked</b><small>Something is draining the battery</small></span><select id="al_draw" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
       <div class="setRow"><span><b>Report card changes</b><small>Battery needs attention, or a drain shows up</small></span><select id="al_grade" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
       <div class="setRow"><span><b>Starter pack low</b><small>Starter under 30%</small></span><select id="al_starter" class="mini alSel"><option value="1">On</option><option value="0">Off</option></select></div>
