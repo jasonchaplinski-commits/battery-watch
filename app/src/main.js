@@ -348,16 +348,18 @@ function restedPts(s, type, sess) {
   return out;
 }
 function nightlyDrain(rp, cut) {
-  // each rested stretch of 6 h+ (mostly overnight), labelled by the day it ended
-  const out = [];
+  // each rested stretch of 6 h+, one per day (the longest), rate from a straight-line fit so one odd reading can't skew it
+  const byDay = {};
   for (let i = 0, j; i < rp.length; i = j) {
     for (j = i + 1; j < rp.length && rp[j].t - rp[j - 1].t <= 10 * 60000; j++);
-    const seg = rp.slice(i, j); if (seg.length < 2) continue;
+    const seg = rp.slice(i, j); if (seg.length < 10) continue;
     const span = seg[seg.length - 1].t - seg[0].t; if (span < 6 * HOUR || seg[seg.length - 1].t < cut) continue;
-    const avg = a => a.reduce((x, p) => x + p.soc, 0) / a.length;
-    out.push({ t: seg[seg.length - 1].t, rate: Math.max(0, (avg(seg.slice(0, 5)) - avg(seg.slice(-5))) / span * DAY) });
+    const n = seg.length, mt = seg.reduce((a, p) => a + p.t, 0) / n, ms = seg.reduce((a, p) => a + p.soc, 0) / n;
+    let num = 0, den = 0; seg.forEach(p => { num += (p.t - mt) * (p.soc - ms); den += (p.t - mt) ** 2; });
+    const rate = Math.max(0, -(num / den) * DAY), key = new Date(seg[seg.length - 1].t).toDateString();
+    if (!byDay[key] || span > byDay[key].span) byDay[key] = { t: seg[seg.length - 1].t, rate, span };
   }
-  return out;
+  return Object.values(byDay).sort((a, b) => a.t - b.t);
 }
 const tempAt = (m, t) => { let best = null; (m.tempLog || []).forEach(x => { if (Math.abs(x.t - t) < 30 * 60000 && (!best || Math.abs(x.t - t) < Math.abs(best.t - t))) best = x; }); return best ? best.c : null; };
 const fmtDay = t => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
@@ -365,11 +367,18 @@ const fmtWhen = t => fmtDay(t) + ', ' + new Date(t).toLocaleTimeString([], { hou
 // A start is a free load test: how far the battery's voltage falls for the current drawn ≈ its internal resistance.
 // The BS300's recorded current may be only part of what the starter pulls (the pack helps), so this is used as
 // "compared with this battery's own usual", not as an absolute CCA number.
+const isNissan = d => /nissan|frontier|titan|rogue|altima|sentra|maxima|murano|pathfinder|armada|kicks|versa|xterra|infiniti/i.test((d && (d.name + ' ' + (d.vehicle || ''))) || '');
+// lowest voltage a start held for at least ~30 ms: testers ignore the split-second spike when the starter engages
+function crankDip(r) {
+  const v = r.volts || []; if (v.length < 5) return r.minV;
+  let lo = Infinity; for (let i = 0; i + 5 <= v.length; i++) { const w = v.slice(i, i + 5).sort((a, b) => a - b); lo = Math.min(lo, w[2]); }
+  return isFinite(lo) ? lo : r.minV;
+}
 function crankResist(r) {
   if (!r.volts || r.volts.length < 10 || !r.peakA || r.peakA < 60) return null;
   const pre = r.volts.slice(0, 4).slice().sort((a, b) => a - b)[1];
   if (!(pre > 11.5 && pre < 13.3)) return null;                   // not a clean rested start
-  const rr = (pre - r.minV) / r.peakA * 1000;                      // milliohms
+  const rr = (pre - crankDip(r)) / r.peakA * 1000;                      // milliohms
   return rr > 0.5 && rr < 60 ? rr : null;
 }
 function strengthBase(m) {
@@ -385,7 +394,7 @@ function computeReport(d, m, days) {
   const rp = restedPts(s, d.type, sess), rpw = rp.filter(p => p.t >= cut);
   const health = [], fixes = [], info = [];
   // ----- battery health: starts -----
-  const cr = realCranks(m).filter(r => r.t >= cut && r.minV != null).map(r => ({ ...r, tc: r.tempC ?? tempAt(m, r.t) }));
+  const cr = realCranks(m).filter(r => r.t >= cut && r.minV != null).map(r => ({ ...r, rawMin: r.minV, minV: crankDip(r), tc: r.tempC ?? tempAt(m, r.t) }));
   let crankLvl = null;
   if (cr.length) {
     const weak = cr.reduce((a, r) => r.minV < a.minV ? r : a), half = Math.floor(cr.length / 2);
@@ -397,7 +406,7 @@ function computeReport(d, m, days) {
     const trend = slide >= 0.3 ? 'Getting weaker' : slide <= -0.3 ? 'Improving' : 'Steady';
     const cold = weak.tc != null && weak.tc < 10 ? `, cold morning (${fmtT(weak.tc)})` : weak.tc != null ? ` (${fmtT(weak.tc)})` : '';
     health.push({ k: 'crank', icon: '⚡', label: 'Starting power', lvl: crankLvl, badge: crankLvl === 'good' ? 'Good' : crankLvl === 'warn' ? 'Weak' : 'Poor', val: trend,
-      sub: `Weakest ${weak.minV.toFixed(2)} V · ${fmtWhen(weak.t)}${cold}`, weakT: weak.t, series: cr.map(r => ({ t: r.t, v: r.minV, weak: r.t === weak.t })) });
+      sub: `Weakest ${weak.minV.toFixed(2)} V held · ${fmtWhen(weak.t)}${cold}${weak.rawMin < weak.minV - 0.5 ? ` (split-second dip to ${weak.rawMin.toFixed(1)} V ignored)` : ''}`, weakT: weak.t, series: cr.map(r => ({ t: r.t, v: r.minV, weak: r.t === weak.t })) });
   } else health.push({ k: 'crank', icon: '⚡', label: 'Starting power', lvl: null, badge: '—', val: '', sub: 'No engine starts recorded yet' });
   // ----- battery health: strength (voltage drop per amp, against its own usual) -----
   let strLvl = null;
@@ -426,9 +435,13 @@ function computeReport(d, m, days) {
         val: `${drives.length} drive${drives.length > 1 ? 's' : ''}`,
         sub: over ? 'Went over 15.2 V: overcharging, likely a voltage regulator fault' : stuck ? 'Recent drives never fast-charged (14 V+). Have the alternator tested'
           : `Fast-charged to ${(() => { const lo = Math.min(...maxes.filter(v => v >= 13.8)).toFixed(1), hi = Math.max(...maxes).toFixed(1); return lo === hi ? hi : lo + '–' + hi; })()} V on ${drives.length - noFast} of ${drives.length} drives · never over 15 V` });
-      const bands = new Set(); drives.forEach(g => g.forEach(p => bands.add(p.v >= BOOST_V ? 'fast' : p.v >= CHARGING_V ? 'chg' : 'save')));
-      charging.push({ k: 'vvc', icon: '🔁', label: 'Nissan smart charging', lvl: null, badge: bands.size >= 2 ? 'Working' : 'One mode', val: '',
-        sub: bands.size >= 2 ? 'Switching between fast charge, charging and fuel-saving normally' : 'Stayed in one mode on every drive. Normal for non-Nissan vehicles' });
+      // a regular alternator sits around 13.8–14.7 V; smart charging spends real time in the 13.0–13.3 V fuel-saving band
+      const all = drives.flat(), saving = all.filter(p => p.v < CHARGING_V).length / all.length, nis = isNissan(d);
+      const smart = saving >= 0.15;
+      charging.push({ k: 'vvc', icon: '🔁', label: nis ? 'Nissan smart charging' : 'Charging style', lvl: null,
+        badge: smart ? (nis ? 'Working' : 'Smart') : (nis ? 'Not seen' : 'Regular'), val: '',
+        sub: smart ? `Switches to fuel-saving 13.0–13.3 V for ${Math.round(saving * 100)}% of driving${nis ? ', as designed' : ''}`
+          : `Steady ${Math.min(...maxes).toFixed(1)}–${Math.max(...maxes).toFixed(1)} V while driving: a regular alternator${nis ? '. Unusual for a Nissan with smart charging' : ''}`, smart });
     } else charging.push({ k: 'alt', icon: '⚙️', label: 'Alternator / charging', lvl: null, badge: '—', val: '', sub: 'Checked on your next drive (10 min+)' });
   }
   // ----- battery health: takes a charge -----
@@ -452,7 +465,7 @@ function computeReport(d, m, days) {
     else if (nights.slice(-3).every(hi)) { status = 'Ongoing'; lvl = 'warn'; }
     else { status = 'Comes and goes'; lvl = 'warn'; }
     const his = nights.filter(hi), r = his.length ? `${Math.round(Math.min(...his.map(x => x.rate)))}–${Math.round(Math.max(...his.map(x => x.rate)))}% a day on ${his.length} night${his.length > 1 ? 's' : ''}` : 'About 1–2% a day';
-    const msg = { Normal: 'Normal for a parked truck.', 'Cleared up': 'High for a while, then normal. Looks like a one-time drain (a light or door left on).', Ongoing: 'Something stays on while parked. Try the BS300 unplug test.', 'Comes and goes': 'High on some nights only: something that sometimes stays on (a door, light or module).' }[status];
+    const msg = { Normal: 'Normal for a parked truck.', 'Cleared up': 'High for a while, then normal. Looks like a one-time drain (a light or door left on).', Ongoing: `Something stays on while parked. Try unplugging the ${d.model || 'starter'} for 2 nights to rule it out.`, 'Comes and goes': 'High on some nights only: something that sometimes stays on (a door, light or module).' }[status];
     fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl, badge: status === 'Normal' ? 'Normal' : status === 'Cleared up' ? 'Cleared' : 'Watch', val: status, sub: `${r} · normal is 1–2%`, note: msg, nights });
   } else fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl: null, badge: '—', val: '', sub: 'Needs a night parked (6 h+)', nights: [] });
   // ----- things to fix: got low -----
@@ -471,7 +484,7 @@ function computeReport(d, m, days) {
     if (b - a >= 10 * 60000) { const bef = [...rp].reverse().find(p => p.t < a && a - p.t < 12 * HOUR), aft = rp.find(p => p.t > b && p.t - b < 12 * HOUR); if (bef && aft) gains.push(aft.soc - bef.soc); }
     i = j;
   }
-  if (gains.length) { const g = gains.slice().sort((x, y) => x - y)[gains.length >> 1]; info.push({ k: 'drive', icon: '🚗', label: 'Recharges on drives', lvl: null, badge: 'Info', val: `${g >= 0 ? '+' : ''}${g}% a drive`, sub: "Nissan's smart charging keeps this small. Not a battery problem" }); }
+  if (gains.length) { const g = gains.slice().sort((x, y) => x - y)[gains.length >> 1]; info.push({ k: 'drive', icon: '🚗', label: 'Recharges on drives', lvl: null, badge: 'Info', val: `${g >= 0 ? '+' : ''}${g}% a drive`, sub: (charging.find(c => c.k === 'vvc') || {}).smart ? 'Smart charging keeps this small. Not a battery problem' : 'Short drives only put back a little. Longer drives help' }); }
   // ----- the answer: only the battery's own health decides it -----
   let answer, why, lvl;
   const altRow = charging.find(c => c.k === 'alt'), altLvl = altRow ? altRow.lvl : null;
@@ -716,7 +729,7 @@ function renderHomeCrank(d, m) {
   const list = m ? realCranks(m) : [], sel = list[list.length - 1];
   if (!sel) { setupCanvas($('homeCrank')); $('homeCrankNote').textContent = 'Recorded starts load from the starter after it connects.'; return; }
   drawCrank($('homeCrank'), sel);
-  $('homeCrankNote').textContent = `${fmtDT(sel.t)} · ${sel.peakA != null ? sel.peakA + ' A · ' : ''}lowest ${sel.minV.toFixed(2)} V · ${sel.minV >= 9.6 ? 'strong start' : 'weak start'}`;
+  $('homeCrankNote').textContent = `${fmtDT(sel.t)} · ${sel.peakA != null ? sel.peakA + ' A · ' : ''}lowest ${sel.minV.toFixed(2)} V · ${crankDip(sel) >= 9.6 ? 'strong start' : 'weak start'}`;
 }
 function drawCrank(canvas, sel) {
   // voltage (left axis) and starter-pack current (right axis), 10 ms per sample, like Ancel's
@@ -1097,8 +1110,8 @@ function finishCranks(id) {
     const known = new Set(have.keys());
     recs.forEach(r => have.set(r.t, r));
     m.cranks = [...have.values()].sort((a, b) => a.t - b.t).slice(-20);
-    { const d = dev(id), fresh = recs.filter(r => !known.has(r.t) && Date.now() - r.t < 2 * HOUR && !isHookup(m, r) && r.minV < 9.6);
-      if (fresh.length && m.crankSince) sendAlert('weak', id, m, 'Weak start' + (d ? ' · ' + d.name : ''), `The battery dipped to ${fresh[fresh.length - 1].minV.toFixed(2)} V while starting. Check the battery soon.`, 0); }
+    { const d = dev(id), fresh = recs.filter(r => !known.has(r.t) && Date.now() - r.t < 2 * HOUR && !isHookup(m, r) && crankDip(r) < 9.6);
+      if (fresh.length && m.crankSince) sendAlert('weak', id, m, 'Weak start' + (d ? ' · ' + d.name : ''), `The battery held only ${crankDip(fresh[fresh.length - 1]).toFixed(2)} V while starting. Check the battery soon.`, 0); }
     m.crankSince = m.cranks[m.cranks.length - 1].t + 1000;
   } else if (!m.crankSince) m.crankSince = Date.now() - 30 * DAY;
   saveMeta(id, m); startPolling(id);
