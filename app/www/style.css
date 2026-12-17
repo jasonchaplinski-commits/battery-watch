@@ -284,3 +284,4 @@ body.guard #dimGuard{opacity:.6}
 .rcMore{padding:4px 0 10px 52px;display:grid;gap:8px}.rcMore .pillBtn{justify-self:start}
 .rcNote{font-size:13px;color:#c9d1d9;line-height:1.45}.rcList{font-size:12px;color:#c9d1d9;line-height:1.7}
 .rcChart{width:100%}
+.rcHow{font-size:12px;color:var(--muted);line-height:1.45}

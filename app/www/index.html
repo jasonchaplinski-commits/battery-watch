@@ -175,6 +175,10 @@
       <label class="field"><span>Battery type (on the battery label)</span>
         <select id="typeIn"><option value="flooded">Regular flooded lead-acid</option><option value="efb">EFB</option><option value="agm">AGM</option></select></label>
       <label class="field"><span>Battery installed (month)</span><input id="installIn" type="month"></label>
+      <div class="setRow"><span><b>Battery size</b><small>Amp-hours (Ah) on the battery label. Not sure? Leave 60. Used for charge estimates and drain in amps</small></span>
+        <select id="batAhIn" class="mini"><option value="40">40 Ah</option><option value="45">45 Ah</option><option value="50">50 Ah</option><option value="55">55 Ah</option><option value="60">60 Ah</option><option value="65">65 Ah</option><option value="70">70 Ah</option><option value="75">75 Ah</option><option value="80">80 Ah</option><option value="90">90 Ah</option><option value="100">100 Ah</option></select></div>
+      <div class="setRow"><span><b>Battery charger</b><small>The amp setting you charge this vehicle at</small></span>
+        <select id="chgAmpsIn" class="mini"><option value="2">2 A</option><option value="4">4 A</option><option value="6">6 A</option><option value="8">8 A</option><option value="10">10 A</option><option value="12">12 A</option><option value="15">15 A</option><option value="20">20 A</option><option value="25">25 A</option><option value="30">30 A</option></select></div>
       <div class="row"><button class="btn" id="saveBtn">Save</button></div>
       <button class="btn2 wide danger" id="delBtn">Remove this vehicle</button>
       <div class="confirm hide" id="delConfirm"><b id="delQ"></b>
@@ -185,10 +189,6 @@
         <select id="wakeAutoIn" class="mini"><option value="off">Off</option><option value="drive">While driving</option><option value="plug">While phone charging</option><option value="always">Always</option></select></div>
       <div class="setRow"><span><b>Big drive screen</b><small>Opens automatically while driving</small></span>
         <select id="glanceAutoIn" class="mini"><option value="1">On</option><option value="0">Off</option></select></div>
-      <div class="setRow"><span><b>Battery charger</b><small>Your plug-in charger's amp setting, for the charging estimate</small></span>
-        <select id="chgAmpsIn" class="mini"><option value="2">2 A</option><option value="4">4 A</option><option value="6">6 A</option><option value="8">8 A</option><option value="10">10 A</option><option value="12">12 A</option><option value="15">15 A</option><option value="20">20 A</option><option value="25">25 A</option><option value="30">30 A</option></select></div>
-      <div class="setRow"><span><b>Battery size</b><small>Amp-hours (Ah) on the battery label. Not sure? Leave 60</small></span>
-        <select id="batAhIn" class="mini"><option value="40">40 Ah</option><option value="45">45 Ah</option><option value="50">50 Ah</option><option value="55">55 Ah</option><option value="60">60 Ah</option><option value="65">65 Ah</option><option value="70">70 Ah</option><option value="75">75 Ah</option><option value="80">80 Ah</option><option value="90">90 Ah</option><option value="100">100 Ah</option></select></div>
       <div class="setRow"><span><b>Temperature unit</b></span>
         <div class="seg sm" id="unitSeg"><button data-u="C">°C</button><button data-u="F">°F</button></div></div>
       <div class="setRow tapHead" id="updBtn"><span><b>Check for update</b><small id="updNote"></small></span><span class="muted"><span id="ver"></span> ›</span></div>

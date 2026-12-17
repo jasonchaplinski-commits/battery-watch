@@ -271,7 +271,7 @@ function renderBattery(d, m, live) {
       soc = Math.round(c.est); col = 'var(--good)';
       state = '🔌 On charger · ' + CHG_STAGE[c.stage];
       setNote(`Charging from ${c.guess ? 'about ' : ''}${c.startSoc}% · about ${gs}% in ${mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' m' : mins + ' min'}`,
-        `${CHG_STAGE_NOTE[c.stage]} Estimate from your ${chgAmps()} A charger on a ${batAh()} Ah battery (change both in Settings). After you unplug, the app waits for the battery to settle and replaces this with the real rested level.`);
+        `${CHG_STAGE_NOTE[c.stage]} Estimate from your ${chgAmps()} A charger on a ${batAh()} Ah battery (change both in this vehicle's Settings). After you unplug, the app waits for the battery to settle and replaces this with the real rested level.`);
       $('conf').textContent = 'Estimate'; $('conf').style.color = 'var(--warn)';
     } else if (st.charging) {
       const rests = morningRest(histSeries(loadHist(d.id))), lr = rests[rests.length - 1];
@@ -405,7 +405,7 @@ function computeReport(d, m, days) {
     crankLvl = veryLow >= 2 ? 'bad' : (warmLow >= 1 || slide >= 0.3 || weak.minV < 9.6) ? 'warn' : 'good';
     const trend = slide >= 0.3 ? 'Getting weaker' : slide <= -0.3 ? 'Improving' : 'Steady';
     const cold = weak.tc != null && weak.tc < 10 ? `, cold morning (${fmtT(weak.tc)})` : weak.tc != null ? ` (${fmtT(weak.tc)})` : '';
-    health.push({ k: 'crank', icon: '⚡', label: 'Starting power', lvl: crankLvl, badge: crankLvl === 'good' ? 'Good' : crankLvl === 'warn' ? 'Weak' : 'Poor', val: trend,
+    health.push({ k: 'crank', icon: '⚡', label: 'Starting power', lvl: crankLvl, how: 'Standard rule: the 9.6 V line shop load testers use. Cold mornings dip lower.',  badge: crankLvl === 'good' ? 'Good' : crankLvl === 'warn' ? 'Weak' : 'Poor', val: trend,
       sub: `Weakest ${weak.minV.toFixed(2)} V held · ${fmtWhen(weak.t)}${cold}${weak.rawMin < weak.minV - 0.5 ? ` (split-second dip to ${weak.rawMin.toFixed(1)} V ignored)` : ''}`, weakT: weak.t, series: cr.map(r => ({ t: r.t, v: r.minV, weak: r.t === weak.t })) });
   } else health.push({ k: 'crank', icon: '⚡', label: 'Starting power', lvl: null, badge: '—', val: '', sub: 'No engine starts recorded yet' });
   // ----- battery health: strength (voltage drop per amp, against its own usual) -----
@@ -415,7 +415,7 @@ function computeReport(d, m, days) {
     const recent = rs.slice(-3).map(x => x.rr).sort((a, b) => a - b)[Math.min(1, rs.slice(-3).length - 1)];
     const pct = Math.round(Math.min(110, base / recent * 100));
     strLvl = pct >= 85 ? 'good' : pct >= 70 ? 'warn' : 'bad';
-    health.unshift({ k: 'strength', icon: '💪', label: 'Battery strength', lvl: strLvl, badge: strLvl === 'good' ? 'Good' : strLvl === 'warn' ? 'Weaker' : 'Weak', val: `${pct}% of usual`,
+    health.unshift({ k: 'strength', icon: '💪', label: 'Battery strength', lvl: strLvl, how: 'New method: compares this battery with its own first 5 starts. Confirm with a parts-store test before buying.',  badge: strLvl === 'good' ? 'Good' : strLvl === 'warn' ? 'Weaker' : 'Weak', val: `${pct}% of usual`,
       sub: `Measured at each start: ${recent.toFixed(1)} mΩ now vs ${base.toFixed(1)} usual. Rises as a battery wears`, series: rs.map(x => ({ t: x.t, v: Math.round(Math.min(110, base / x.rr * 100)) })) });
   } else health.unshift({ k: 'strength', icon: '💪', label: 'Battery strength', lvl: null, badge: '—', val: '', sub: `Learning its usual from the first 5 starts (${Math.min(5, realCranks(m).map(crankResist).filter(x => x != null).length)} of 5 so far)` });
   // ----- charging system (alternator + Nissan smart charging), from drive voltages -----
@@ -431,14 +431,14 @@ function computeReport(d, m, days) {
       const maxes = drives.map(g => Math.max(...g.map(p => p.v))), over = drives.some(g => g.some(p => p.v > 15.2));
       const noFast = maxes.filter(v => v < 13.8).length, last3 = maxes.slice(-3), stuck = last3.length >= 2 && last3.filter(v => v < 13.8).length >= 2;
       const lvl = over ? 'bad' : stuck ? 'warn' : 'good';
-      charging.push({ k: 'alt', icon: '⚙️', label: 'Alternator / charging', lvl, badge: lvl === 'good' ? 'Good' : lvl === 'warn' ? 'Check' : 'Bad',
+      charging.push({ k: 'alt', icon: '⚙️', label: 'Alternator / charging', lvl, how: 'Standard 13.5–14.8 V charging range. Can\'t check diode ripple: a shop test does that.',  badge: lvl === 'good' ? 'Good' : lvl === 'warn' ? 'Check' : 'Bad',
         val: `${drives.length} drive${drives.length > 1 ? 's' : ''}`,
         sub: over ? 'Went over 15.2 V: overcharging, likely a voltage regulator fault' : stuck ? 'Recent drives never fast-charged (14 V+). Have the alternator tested'
           : `Fast-charged to ${(() => { const lo = Math.min(...maxes.filter(v => v >= 13.8)).toFixed(1), hi = Math.max(...maxes).toFixed(1); return lo === hi ? hi : lo + '–' + hi; })()} V on ${drives.length - noFast} of ${drives.length} drives · never over 15 V` });
       // a regular alternator sits around 13.8–14.7 V; smart charging spends real time in the 13.0–13.3 V fuel-saving band
       const all = drives.flat(), saving = all.filter(p => p.v < CHARGING_V).length / all.length, nis = isNissan(d);
       const smart = saving >= 0.15;
-      charging.push({ k: 'vvc', icon: '🔁', label: nis ? 'Nissan smart charging' : 'Charging style', lvl: null,
+      charging.push({ k: 'vvc', icon: '🔁', label: nis ? 'Nissan smart charging' : 'Charging style', lvl: null, how: 'Worked out from how much of each drive sits at 13.0–13.3 V.', 
         badge: smart ? (nis ? 'Working' : 'Smart') : (nis ? 'Not seen' : 'Regular'), val: '',
         sub: smart ? `Switches to fuel-saving 13.0–13.3 V for ${Math.round(saving * 100)}% of driving${nis ? ', as designed' : ''}`
           : `Steady ${Math.min(...maxes).toFixed(1)}–${Math.max(...maxes).toFixed(1)} V while driving: a regular alternator${nis ? '. Unusual for a Nissan with smart charging' : ''}`, smart });
@@ -450,7 +450,7 @@ function computeReport(d, m, days) {
   if (conf.length) {
     const best = Math.max(...conf.map(x => x.rested));
     chgLvl = best >= 88 ? 'good' : best >= 80 ? 'warn' : 'bad';
-    health.push({ k: 'charge', icon: '🔋', label: 'Takes a charge', lvl: chgLvl, badge: chgLvl === 'good' ? 'Good' : chgLvl === 'warn' ? 'Fair' : 'Poor', val: 'Fills up', sub: `Rested at ${best}% after charging`, sessions: cs });
+    health.push({ k: 'charge', icon: '🔋', label: 'Takes a charge', lvl: chgLvl, how: 'Standard resting-voltage tables, read 4 h after unplugging.',  badge: chgLvl === 'good' ? 'Good' : chgLvl === 'warn' ? 'Fair' : 'Poor', val: 'Fills up', sub: `Rested at ${best}% after charging`, sessions: cs });
   } else if (cs.some(x => (x.pts || []).some(p => p.s === 'a' || p.s === 'f'))) {
     chgLvl = 'good';
     health.push({ k: 'charge', icon: '🔋', label: 'Takes a charge', lvl: 'good', badge: 'Good', val: 'So far', sub: 'Charger reached absorption. Confirmed 4 h after unplugging', sessions: cs });
@@ -466,7 +466,8 @@ function computeReport(d, m, days) {
     else { status = 'Comes and goes'; lvl = 'warn'; }
     const his = nights.filter(hi), r = his.length ? `${Math.round(Math.min(...his.map(x => x.rate)))}–${Math.round(Math.max(...his.map(x => x.rate)))}% a day on ${his.length} night${his.length > 1 ? 's' : ''}` : 'About 1–2% a day';
     const msg = { Normal: 'Normal for a parked truck.', 'Cleared up': 'High for a while, then normal. Looks like a one-time drain (a light or door left on).', Ongoing: `Something stays on while parked. Try unplugging the ${d.model || 'starter'} for 2 nights to rule it out.`, 'Comes and goes': 'High on some nights only: something that sometimes stays on (a door, light or module).' }[status];
-    fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl, badge: status === 'Normal' ? 'Normal' : status === 'Cleared up' ? 'Cleared' : 'Watch', val: status, sub: `${r} · normal is 1–2%`, note: msg, nights });
+    const avgR = nights.slice(-3).reduce((a, q) => a + q.rate, 0) / Math.min(3, nights.length), mA = Math.round(avgR / 100 * batAh(d) / 24 * 1000 / 10) * 10;
+    fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl, mA, how: 'The pattern (steady, cleared, comes and goes) is reliable. The exact % is about ±1–2% a day.',  badge: status === 'Normal' ? 'Normal' : status === 'Cleared up' ? 'Cleared' : 'Watch', val: status, sub: `${r} · normal is 1–2%`, note: `${msg} Recent nights ≈ ${mA} mA on a ${batAh(d)} Ah battery (a parked vehicle normally draws 20–50 mA).`, nights });
   } else fixes.push({ k: 'drain', icon: '🔌', label: 'Drain while parked', lvl: null, badge: '—', val: '', sub: 'Needs a night parked (6 h+)', nights: [] });
   // ----- things to fix: got low -----
   if (rpw.length) {
@@ -506,13 +507,13 @@ function reportHTML(rep) {
   const [ac, ab] = LVL[rep.lvl], icon = { good: '✓', warn: '!', bad: '✕', none: '…' }[rep.lvl];
   const row = r => { const [c, b] = LVL[r.lvl]; const open = rcOpen[r.k];
     return `<div class="rcRow" data-rk="${r.k}"><div class="rcG" style="color:${c}">${r.icon}</div><div class="t">${esc(r.label)}<small>${esc(r.sub)}</small></div><div class="v"><span class="rcBadge" style="color:${c};background:${b}">${esc(r.badge)}</span>${r.val ? `<small>${esc(r.val)}</small>` : ''}</div><span class="rcArrow">${open ? '▾' : '▸'}</span></div>` +
-      (open ? `<div class="rcMore">${r.note ? `<div class="rcNote">${esc(r.note)}</div>` : ''}${['drain', 'crank', 'strength'].includes(r.k) && (r.nights || r.series) ? `<canvas class="rcChart" id="rcc-${r.k}" data-h="120"></canvas>` : ''}${r.k === 'crank' && r.weakT ? `<button class="pillBtn sm" data-weak="${r.weakT}">Open weakest start ›</button>` : ''}${r.k === 'charge' ? chargeList(r.sessions) : ''}<button class="pillBtn sm" data-goto="${r.k}">Open chart ›</button></div>` : ''); };
+      (open ? `<div class="rcMore">${r.note ? `<div class="rcNote">${esc(r.note)}</div>` : ''}${r.how ? `<div class="rcHow">How sure: ${esc(r.how)}</div>` : ''}${['drain', 'crank', 'strength'].includes(r.k) && (r.nights || r.series) ? `<canvas class="rcChart" id="rcc-${r.k}" data-h="120"></canvas>` : ''}${r.k === 'crank' && r.weakT ? `<button class="pillBtn sm" data-weak="${r.weakT}">Open weakest start ›</button>` : ''}${r.k === 'charge' ? chargeList(r.sessions) : ''}<button class="pillBtn sm" data-goto="${r.k}">Open chart ›</button></div>` : ''); };
   return `<div class="rcTop"><div class="rcBig" style="color:${ac};background:${ab}">${icon}</div><div class="rcVerdict">${esc(rep.answer)}<small>${esc(rep.why)}</small></div></div>${seg}` +
     `<div class="rcSub">Battery health</div>` + rep.health.map(row).join('') +
     `<div class="rcSub">Charging system</div>` + rep.charging.map(row).join('') +
     `<div class="rcSub">Things to fix (not the battery's fault)</div>` + rep.fixes.map(row).join('') +
     (rep.info.length ? `<div class="rcSub">Good to know</div>` + rep.info.map(row).join('') : '') +
-    `<div class="rcFoot">Last ${rep.days} days, from rested readings (engine off 2 h+), recorded starts and charger sessions. Only starts and charging decide whether the battery needs replacing. Tap a row for its chart.</div>`;
+    `<div class="rcFoot">Last ${rep.days} days, from rested readings (engine off 2 h+), recorded starts and charger sessions. Only starts and charging decide whether the battery needs replacing. Tap a row for its chart and how sure each check is. This is an early warning: confirm with a free parts-store test before buying a battery.</div>`;
 }
 function chargeList(cs) {
   if (!cs || !cs.length) return '';
@@ -776,13 +777,13 @@ function renderSettings() {
   $('wakeAutoIn').value = wakeMode();
   $('glanceAutoIn').value = store.get('bw_glance_auto', true) ? '1' : '0';
   document.querySelectorAll('#unitSeg button').forEach(b => b.classList.toggle('on', b.dataset.u === store.get('bw_unit', 'F')));
-  $('chgAmpsIn').value = String(chgAmps()); $('batAhIn').value = String(batAh()); fillAlerts();
+  fillAlerts();
   $('ver').textContent = 'v' + APP_VERSION;
 }
 function fillEdit() {
   const d = dev(editing); if (!d) return;
   $('editTitle').textContent = d.name; $('editSerial').textContent = 'Serial ' + serial(d.id);
-  $('nameIn').value = d.name; $('nameIn').dataset.for = d.id; $('typeIn').value = d.type || 'flooded'; $('installIn').value = d.installed || '';
+  $('nameIn').value = d.name; $('nameIn').dataset.for = d.id; $('typeIn').value = d.type || 'flooded'; $('installIn').value = d.installed || ''; $('chgAmpsIn').value = String(chgAmps(d)); $('batAhIn').value = String(batAh(d));
   $('delConfirm').classList.add('hide'); $('delBtn').classList.remove('hide');
 }
 document.querySelectorAll('#unitSeg button').forEach(b => b.onclick = () => { store.set('bw_unit', b.dataset.u); render(); });
@@ -794,8 +795,8 @@ $('alLo').oninput = () => { if (+$('alLo').value >= +$('alHi').value) $('alLo').
 $('alHi').oninput = () => { if (+$('alHi').value <= +$('alLo').value) $('alHi').value = +$('alLo').value + 5; store.set('bw_al_hi', +$('alHi').value); fillAlerts(); };
 Object.keys(AL_DEF).forEach(k => $('al_' + k).onchange = () => { store.set('bw_al_' + k, $('al_' + k).value === '1'); if ($('al_' + k).value === '1') notifySetup(); });
 $('bgIn').onchange = () => { store.set('bw_bg', $('bgIn').value === '1'); updateBg(); };
-$('chgAmpsIn').onchange = () => { store.set('bw_chg_amps', +$('chgAmpsIn').value); render(); };
-$('batAhIn').onchange = () => { store.set('bw_bat_ah', +$('batAhIn').value); render(); };
+$('chgAmpsIn').onchange = () => { const d = dev(editing); if (!d) return; d.chgAmps = +$('chgAmpsIn').value; store.set('bw_devices', devices); render(); };
+$('batAhIn').onchange = () => { const d = dev(editing); if (!d) return; d.batAh = +$('batAhIn').value; store.set('bw_devices', devices); Object.keys(reportCache).forEach(k => delete reportCache[k]); render(); };
 $('chgBtn').onclick = () => {
   const id = current, m = meta(id); if (!m.last) return;
   if (m.chg) {                       // it's the engine after all
@@ -851,7 +852,7 @@ async function ensureBle() {
 const CHG_EFF = 0.85, ABSORB_V = 14.1, SETTLE_CHG = 4 * HOUR;
 // learned correction: each time a charge is followed by a real rested reading, the estimate is nudged toward it
 const chgK = m => (m && m.chgK) || 1;
-const absorbFloor = () => chgAmps() / batAh() > 0.25 ? 70 : 80;
+const absorbFloor = d => chgAmps(d) / batAh(d) > 0.25 ? 70 : 80;
 function calibrateCharge(m, restedSoc) {
   const h = m.chgHist && m.chgHist[m.chgHist.length - 1];
   if (!h || h.rested != null) return;
@@ -872,7 +873,8 @@ function shiftChargeStart(m, newStart) {
     if (h && h.start === cd.start) { h.soc = cd.soc; h.startSoc = newStart; h.guess = false; h.pts.forEach(p => p.e = Math.round(fix(p.e) * 10) / 10); }
   }
 }
-const chgAmps = () => +store.get('bw_chg_amps', 10), batAh = () => +store.get('bw_bat_ah', 60);
+// per vehicle (set in that vehicle's settings); older installs fall back to the one shared setting
+const chgAmps = (d = dev(current)) => +((d && d.chgAmps) || store.get('bw_chg_amps', 10)), batAh = (d = dev(current)) => +((d && d.batAh) || store.get('bw_bat_ah', 60));
 const CHG_STAGE = { bulk: 'Bulk', absorb: 'Absorption', float: 'Float' };
 const CHG_STAGE_NOTE = { bulk: 'Charger is pushing its full current. The battery takes charge fast in this stage, up to about 80%.',
   absorb: 'Charger is holding a high voltage while the current tapers off. Roughly 80–95%.',
@@ -909,7 +911,7 @@ function startCharger(id, m, now, opts = {}) {
   m.chg = { start, lastT: now, startSoc: soc, est: soc, peak: 0, stage: 'bulk', manual: !!opts.manual, guess, pts: [], absSince: 0 };
   m.chgLog = (m.chgLog || []).concat({ start }).slice(-20);
   // catch up the time already spent on the charger (switched on by hand after it was mistaken for a drive)
-  if (now - start > 60000) m.chg.est = Math.min(85, soc + chgAmps() * CHG_EFF * chgK(m) * ((now - start) / HOUR) / batAh() * 100);
+  if (now - start > 60000) m.chg.est = Math.min(85, soc + chgAmps(d) * CHG_EFF * chgK(m) * ((now - start) / HOUR) / batAh(d) * 100);
   m.chg.pts.push({ t: start, e: soc, v: null, s: 'b' });
   mergeChargeSession(m);
 }
@@ -941,13 +943,14 @@ function trackCharger(id, r, m) {
     }
     c.peak = Math.max(c.peak, r.volt);
     if (c.stage !== 'float') c.stage = r.volt >= ABSORB_V ? 'absorb' : (c.peak >= ABSORB_V && r.volt <= c.peak - 0.4 && r.volt >= 12.9) ? 'float' : c.stage === 'absorb' ? 'absorb' : 'bulk';
-    let g = chgAmps() * CHG_EFF * chgK(m) * (dt / HOUR) / batAh() * 100;
+    const dv = dev(id);
+    let g = chgAmps(dv) * CHG_EFF * chgK(m) * (dt / HOUR) / batAh(dv) * 100;
     c.absSince = c.stage === 'absorb' ? (c.absSince || now) : 0;
     if (c.stage === 'bulk') { if (c.est < 85) c.est = Math.min(85, c.est + g); }
     else if (c.stage === 'absorb') {
       // a smart charger only switches to absorption once the battery is mostly full (about 80%; sooner with a big charger
       // on a small battery). After 5 steady minutes there, the estimate can't sensibly be lower than that.
-      if (now - c.absSince > 5 * 60000) c.est = Math.max(c.est, absorbFloor());
+      if (now - c.absSince > 5 * 60000) c.est = Math.max(c.est, absorbFloor(dv));
       c.est = Math.min(99, c.est + g * Math.max(0.1, (100 - c.est) / 20));
     }
     else c.est = Math.min(100, Math.max(c.est, 97) + dt / (30 * 60000));
