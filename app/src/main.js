@@ -1493,7 +1493,15 @@ function calibrateGain(d, m, st) {
 /* ---------- Force Start ---------- */
 // Same two commands Ancel's app sends: "get ready" when the screen opens, then Force Start on a deliberate hold.
 const FORCE_WINDOW = 10;           // seconds to crank after Force Start (Ancel shows the same countdown)
-let forceOpen = false, forceTimer = null, holdTimer = null, holdT0 = 0;
+let forceOpen = false, forceTimer = null, holdTimer = null, holdT0 = 0, prepTimer = null, prepAsked = 0;
+// "Get ready" tells the starter to top its pack up to 100%. One missed or ignored request left the pack sitting
+// at 97%, so ask up to 3 times right away, then again every 15 s while the page is open and it isn't topping up.
+async function sendPrep(id) {
+  for (let i = 0; i < 3 && forceOpen; i++) {
+    try { await sendForce(id, REQ_FORCE_PREP); prepAsked = Date.now(); return true; } catch { await new Promise(r => setTimeout(r, 800)); }
+  }
+  return false;
+}
 async function sendForce(id, cmd) {
   const c = conns.get(id); if (!c) throw new Error('not connected');
   const ack = new Promise((res, rej) => { c.forceAck = res; setTimeout(() => rej(new Error('no answer')), 3000); });
@@ -1505,10 +1513,16 @@ async function openForce() {
   const d = dev(current);
   if (!d || !conns.has(d.id)) { toast('Connect to the starter first'); return; }
   forceOpen = true; forceView('fsReady'); $('force').classList.remove('hide'); renderForce();
-  try { await sendForce(d.id, REQ_FORCE_PREP); } catch { /* still usable: the button works without the top-up */ }
+  await sendPrep(d.id);   // still usable if it never answers: Force Start works without the top-up
+  clearInterval(prepTimer);
+  prepTimer = setInterval(() => {
+    const r = meta(d.id).last;
+    if (!forceOpen || !conns.has(d.id) || $('fsReady').classList.contains('hide') || !r || r.starterPct == null) return;
+    if (r.starterPct < 100 && r.starterMode !== 2) sendPrep(d.id);
+  }, 15000);
 }
 function closeForce() {
-  forceOpen = false; clearInterval(forceTimer); forceTimer = null; cancelHold();
+  forceOpen = false; clearInterval(forceTimer); forceTimer = null; clearInterval(prepTimer); prepTimer = null; cancelHold();
   $('force').classList.add('hide'); render();
 }
 function renderForce() {
@@ -1518,7 +1532,7 @@ function renderForce() {
   $('fPct').textContent = r.starterPct; $('fPack').style.height = r.starterPct + '%'; $('fPack').style.background = starterCol(r.starterPct);
   const ch = r.starterMode === 2;
   $('fFlow').classList.toggle('on', ch);
-  $('fState').textContent = ch ? '⚡ Topping up' + (r.fullIn ? ' · full in ' + fmtEta(r.fullIn * 1000) : '') : r.starterPct >= 100 ? '● Full — ready' : '● Ready';
+  $('fState').textContent = ch ? '⚡ Topping up' + (r.fullIn ? ' · full in ' + fmtEta(r.fullIn * 1000) : '') : r.starterPct >= 100 ? '● Full — ready' : '● Ready · asking it to top up';
   $('fState').style.color = ch ? 'var(--good)' : 'var(--muted)';
 }
 function cancelHold() { clearInterval(holdTimer); holdTimer = null; $('fHoldFill').style.width = '0'; $('fHoldTxt').textContent = 'Hold to Force Start'; }
