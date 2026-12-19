@@ -1036,7 +1036,7 @@ function trackCharger(id, r, m) {
   if (c) {
     if (now - c.lastT > 30 * 60000 && r.volt < RUN_V) { endCharger(m, c.lastT); return false; }   // app was away; charger long gone
     const dt = Math.min(15000, now - c.lastT); c.lastT = now;
-    if (!c.manual) {   // turned out to be the engine: Nissan smart charging flips 0.3 V+ every few seconds
+    if (!c.manual && !c.auto) {   // turned out to be the engine: Nissan smart charging flips 0.3 V+ every few seconds
       const w = buf.filter(p => now - p.t <= 120000); let flips = 0;
       for (let i = 1; i < w.length; i++) if (Math.abs(w[i].v - w[i - 1].v) >= 0.3) flips++;
       if (flips >= 3) { m.chgLog = (m.chgLog || []).filter(x => x.start !== c.start); m.chg = null; m.chgVeto = true; return false; }
@@ -1227,12 +1227,14 @@ function autoChargerCheck(id) {
   const m = meta(id), tr = trips[id];
   if (!tr || m.chg || m.chgVeto || Date.now() - tr.start > 15 * 60000) return;
   if (!m.crankFetchedAt || m.crankFetchedAt < tr.start + 5000) return;                 // haven't read the start records since it began
-  const recent = (m.cranks || []).filter(r => r.t >= tr.start - 5 * 60000 && r.t <= Date.now() + 60000);
-  if (recent.some(r => !(r.crankV != null && r.crankV >= 13.0) && crankDip(r) < 12.3)) return;   // a real engine start
-  const w = (liveBuf[id] || []).filter(p => p.t >= tr.start);
-  let jumps = 0; for (let i = 1; i < w.length; i++) if (Math.abs(w[i].v - w[i - 1].v) >= 0.3) jumps++;
-  if (jumps >= 2) return;                                                              // smart charging switching modes: engine
+  // look for a real start since the battery was last seen resting (or, if we connected mid-charge, since the last drive)
+  const low = (liveBuf[id] || []).filter(p => p.t < tr.start && p.v < RUN_V).pop();
+  const since = low && tr.start - low.t <= 5 * 60000 ? low.t - 2 * 60000
+    : Math.max(Date.now() - 12 * HOUR, m.lastTrip ? m.lastTrip.end + 60000 : 0);
+  if ((m.cranks || []).some(r => r.t >= since && !(r.crankV != null && r.crankV >= 13.0) && crankDip(r) < 12.3)) return;   // a real engine start
+  // no start: a charger, even one that pulses up and down (that looks like Nissan's smart charging, but the engine never cranked)
   startCharger(id, m, Date.now(), { start: tr.start, startSoc: tr.startSoc });
+  if (m.chg) m.chg.auto = true;
   delete trips[id]; m.lastCharging = 0; saveMeta(id, m);
   if (id === current) { toast('Charger detected: no engine start was recorded'); render(); }
   updateWake();
