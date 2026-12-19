@@ -344,6 +344,7 @@ function renderBattery(d, m, live) {
       $('conf').textContent = 'Low'; $('conf').style.color = 'var(--bad)';
     } else if (m.chgDone && st.conf !== 'High' && Date.now() - m.chgDone.end < 24 * HOUR) {
       const cd = m.chgDone, left = Math.max(5, Math.round((SETTLE_CHG - (Date.now() - cd.end)) / 60000));
+      { const ch = chargeChain(m); if (ch && ch.soc > cd.soc) { cd.soc = ch.soc; cd.startSoc = Math.min(cd.startSoc, ch.startSoc); } }
       soc = cd.soc; col = null; state = '🔌 Charged · settling';
       setNote(`Settling after the charger. Real % in about ${left >= 60 ? Math.round(left / 60 * 10) / 10 + ' h' : left + ' min'}`,
         `Charged from ${cd.startSoc}% to about ${cd.soc}% (estimate). Right after charging, extra charge sits on the surface and makes the voltage read high. Once it fades, the app takes a real rested reading and replaces the estimate.`);
@@ -986,17 +987,30 @@ const CHG_STAGE_NOTE = { bulk: 'Charger is pushing its full current. The battery
   float: 'Charger dropped to a maintenance voltage: it considers the battery full.' };
 // Smart chargers finish, rest, then pulse again (maintenance). If a new charge shows up within 2 h of the last one
 // ending, with no drive in between, it's the same charge: carry on with its start level, climb and log.
+function realStartBetween(m, a, b) {
+  return (m.cranks || []).some(r => r.t > a && r.t < b && !(r.crankV != null && r.crankV >= 13.0) && crankDip(r) < 12.3);
+}
+// Charger sessions with no engine start between them (charger resting, unplugged and clamped back on) are one charge:
+// the level is the best any of them reached, starting from the first one's start.
+function chargeChain(m) {
+  const H = m.chgHist || []; if (!H.length) return null;
+  let i = H.length - 1, best = H[i].soc || 0;
+  while (i > 0 && H[i].start - H[i - 1].end <= 2 * HOUR && !realStartBetween(m, H[i - 1].end, H[i].start)) { i--; best = Math.max(best, H[i].soc || 0); }
+  return { soc: best, startSoc: H[i].startSoc, start: H[i].start };
+}
 function mergeChargeSession(m) {
   const c = m.chg, h = m.chgHist && m.chgHist[m.chgHist.length - 1];
   if (!c || c.merged || !h || h.start >= c.start) return;
   c.merged = true;
-  const drove = m.lastTrip && m.lastTrip.start > h.end && m.lastTrip.start < c.start;
-  if (drove || c.start - h.end > 2 * HOUR) return;
-  m.chgHist.pop();
-  c.start = h.start; c.startSoc = h.startSoc; c.guess = h.guess;
-  c.pts = (h.pts || []).concat(c.pts || []);
-  c.est = Math.max(c.est, h.soc || 0);
-  if (h.soc >= 95) c.stage = 'float';
+  let hh = h;
+  while (hh && hh.start < c.start && c.start - hh.end <= 2 * HOUR && !realStartBetween(m, hh.end, c.start)) {
+    m.chgHist.pop();
+    c.start = hh.start; c.startSoc = hh.startSoc; c.guess = hh.guess;
+    c.pts = (hh.pts || []).concat(c.pts || []);
+    c.est = Math.max(c.est, hh.soc || 0);
+    if (hh.soc >= 95) c.stage = 'float';
+    hh = m.chgHist[m.chgHist.length - 1];
+  }
   m.chgDone = null;
 }
 function startCharger(id, m, now, opts = {}) {
