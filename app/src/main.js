@@ -374,9 +374,11 @@ function renderBattery(d, m, live) {
   { const tr = trips[current], w3 = (liveBuf[current] || []).filter(p => Date.now() - p.t <= 3 * 60000);
     let jumps = 0; for (let i = 1; i < w3.length; i++) if (Math.abs(w3[i].v - w3[i - 1].v) >= 0.3) jumps++;
     const started = tr && (m.cranks || []).some(c => c.t >= tr.start - 3 * 60000 && !isHookup(m, c));
-    const realDrive = !!tr && (started || jumps >= 2 || Date.now() - tr.start > 10 * 60000);
+    const realDrive = !!tr && (started || Date.now() - tr.start > 20 * 60000);   // a pulsing charger also jumps, so only a real start counts
     const bar = $('chgBar'), b = $('chgBtn'), drv = fresh && st && st.charging && !st.charger && !realDrive, chg = fresh && st && st.charger;
-    bar.classList.toggle('hide', !(drv || chg));
+    const cd = m.chgDone, settling = !m.chg && !tr && cd && cd.soc < 100 && Date.now() - cd.end < 24 * HOUR && !(st && st.conf === 'High');
+    bar.classList.toggle('hide', !(drv || chg || settling));
+    b.classList.toggle('hide', !(drv || chg)); $('chgFullBtn').classList.toggle('hide', !settling);
     b.textContent = chg ? 'Not a charger? The engine is running' : '🔌 Using a plug-in charger? Tap here';
     $('chgFixBtn').classList.toggle('hide', !chg);
     if (chg) $('chgFixBtn').textContent = `Started at ${m.chg.guess ? 'about ' : ''}${m.chg.startSoc}%? Fix start`; }
@@ -725,6 +727,12 @@ function renderChargeCard(d, m) {
   x.fillStyle = '#8a9aa6'; const tf = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   x.fillText(tf(t0), L, H - 4); const s1 = tf(t1); x.fillText(s1, w - R - x.measureText(s1).width, H - 4);
 }
+$('chgFullBtn').onclick = () => {   // the charger itself says full (finished / maintain): trust it until the rested reading
+  const m = meta(current), cd = m.chgDone; if (!cd) return;
+  cd.soc = 100; cd.full = true;
+  const h = m.chgHist && m.chgHist[m.chgHist.length - 1]; if (h && h.end === cd.end) h.soc = 100;
+  saveMeta(current, m); toast('Set to 100%. The rested reading 12–24 h after unplugging still has the final say'); render();
+};
 $('chgFixBtn').onclick = () => { $('chgStartBtn').onclick(); setTimeout(() => $('chgSec').scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); };
 $('chgStartBtn').onclick = () => { const m = meta(current), sess = m.chg || m.chgDone; if (!sess) return; chgEditOpen = true; $('chgStartIn').value = sess.startSoc; $('chgStartV').textContent = sess.startSoc + '%'; render(); };
 $('chgStartIn').oninput = () => { $('chgStartV').textContent = $('chgStartIn').value + '%'; };
@@ -1004,7 +1012,7 @@ function mergeChargeSession(m) {
   c.merged = true;
   let hh = h;
   while (hh && hh.start < c.start && c.start - hh.end <= 2 * HOUR && !realStartBetween(m, hh.end, c.start)) {
-    m.chgHist.pop();
+    c.absorbed = (c.absorbed || []).concat(m.chgHist.pop());
     c.start = hh.start; c.startSoc = hh.startSoc; c.guess = hh.guess;
     c.pts = (hh.pts || []).concat(c.pts || []);
     c.est = Math.max(c.est, hh.soc || 0);
@@ -1053,7 +1061,9 @@ function trackCharger(id, r, m) {
     if (!c.manual && !c.auto) {   // turned out to be the engine: Nissan smart charging flips 0.3 V+ every few seconds
       const w = buf.filter(p => now - p.t <= 120000); let flips = 0;
       for (let i = 1; i < w.length; i++) if (Math.abs(w[i].v - w[i - 1].v) >= 0.3) flips++;
-      if (flips >= 3) { m.chgLog = (m.chgLog || []).filter(x => x.start !== c.start); m.chg = null; m.chgVeto = true; return false; }
+      if (flips >= 3) { m.chgLog = (m.chgLog || []).filter(x => x.start !== c.start); m.chg = null; m.chgVeto = true;
+        if (c.absorbed) { m.chgHist = (m.chgHist || []).concat(c.absorbed.reverse()); const l = m.chgHist[m.chgHist.length - 1]; m.chgDone = { start: l.start, end: l.end, startSoc: l.startSoc, soc: l.soc }; }
+        return false; }
     }
     // unplugged: voltage falling steadily for 4 min and back under 13 V
     const w4 = buf.filter(p => now - p.t <= 4 * 60000);
