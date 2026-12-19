@@ -323,7 +323,10 @@ function renderBattery(d, m, live) {
       const c = m.chg, mins = Math.round((Date.now() - c.start) / 60000), gain = Math.round(c.est) - c.startSoc, gs = gain >= 0 ? '+' + gain : '−' + Math.abs(gain);
       soc = Math.round(c.est); col = 'var(--good)';
       state = '🔌 On charger · ' + CHG_STAGE[c.stage];
-      setNote(`Charging from ${c.guess ? 'about ' : ''}${c.startSoc}% · about ${gs}% in ${mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' m' : mins + ' min'}`,
+      if (c.stage === 'float') { soc = Math.max(soc, Math.round(c.est)); state = '🔌 Charger finished'; }
+      if (c.stage === 'float') setNote(`${soc}% · charger finished. Real level confirmed after it rests 12–24 h`,
+        `The charger dropped to its lower maintain voltage, so it sees the battery as full. On a healthy battery that's about 100%. An aging battery can look full to the charger and still settle lower once it rests, which is why the app checks again 12–24 h after you unplug. Leaving it in this mode longer only helps.`);
+      else setNote(`Charging from ${c.guess ? 'about ' : ''}${c.startSoc}% · about ${gs}% in ${mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' m' : mins + ' min'}`,
         `${CHG_STAGE_NOTE[c.stage]} Estimate from your ${chgAmps()} A charger on a ${batAh()} Ah battery (change both in this vehicle's Settings). After you unplug, the app waits for the battery to settle and replaces this with the real rested level.`);
       $('conf').textContent = 'Estimate'; $('conf').style.color = 'var(--warn)';
     } else if (st.charging) {
@@ -1133,6 +1136,7 @@ async function updateBg() {
     } else if (bgOn) { await ForegroundService.stopForegroundService(); bgOn = false; }
   } catch {}
 }
+let lastAutoChk = 0;
 function onReading(id, r) {
   const m = meta(id); r.t = Date.now(); m.last = r;
   const onCharger = trackCharger(id, r, m);
@@ -1146,6 +1150,8 @@ function onReading(id, r) {
         const lo15 = Math.min(r.volt, ...(liveBuf[id] || []).filter(p => r.t - p.t <= 15 * 60000).map(p => p.v));
         if (r.volt - lo15 < 0.1) { { const lh = m.chgHist && m.chgHist[m.chgHist.length - 1]; if (lh && lh.rested == null && r.t - lh.end >= SETTLE_CHG && r.t - lh.end < 72 * HOUR) calibrateCharge(m, st.soc); } m.restSoc = { soc: st.soc, t: r.t }; m.chgDone = null; saveMeta(id, m); } } } } }
   try { checkAlerts(id, r, m); saveMeta(id, m); } catch {}
+  if (trips[id] && !m.chg && Date.now() - lastAutoChk > 60000) { lastAutoChk = Date.now(); const tr = trips[id];
+    if (m.crankFetchedAt && m.crankFetchedAt < tr.start + 5000 && Date.now() - tr.start > 30000 && Date.now() - tr.start < 15 * 60000) fetchCranks(id); else try { autoChargerCheck(id); } catch {} }
   if (id === current) { updateGlance(); renderForce(); }
   if (id === current || tab === 'devices') render();
 }
@@ -1209,6 +1215,24 @@ async function fetchCranks(id) {
   const watch = setInterval(() => { const cc = conns.get(id); if (!cc || !cc.crank) return clearInterval(watch);
     if (Date.now() - cc.crank.last > 4000) { clearInterval(watch); finishCranks(id); } }, 1000);
 }
+// A charger can jump straight to 14+ V, which looks like the alternator. The BS300 settles it: every real engine
+// start is recorded as a dip with hundreds of amps; clamping a charger on is recorded with the voltage going UP
+// (13 V+), or nothing at all. So a "drive" with no real start behind it, and none of Nissan's smart-charging
+// jumps, is a charger. A manual "it's the engine" always wins.
+function autoChargerCheck(id) {
+  const m = meta(id), tr = trips[id];
+  if (!tr || m.chg || m.chgVeto || Date.now() - tr.start > 15 * 60000) return;
+  if (!m.crankFetchedAt || m.crankFetchedAt < tr.start + 5000) return;                 // haven't read the start records since it began
+  const recent = (m.cranks || []).filter(r => r.t >= tr.start - 5 * 60000 && r.t <= Date.now() + 60000);
+  if (recent.some(r => !(r.crankV != null && r.crankV >= 13.0) && crankDip(r) < 12.3)) return;   // a real engine start
+  const w = (liveBuf[id] || []).filter(p => p.t >= tr.start);
+  let jumps = 0; for (let i = 1; i < w.length; i++) if (Math.abs(w[i].v - w[i - 1].v) >= 0.3) jumps++;
+  if (jumps >= 2) return;                                                              // smart charging switching modes: engine
+  startCharger(id, m, Date.now(), { start: tr.start, startSoc: tr.startSoc });
+  delete trips[id]; m.lastCharging = 0; saveMeta(id, m);
+  if (id === current) { toast('Charger detected: no engine start was recorded'); render(); }
+  updateWake();
+}
 function finishCranks(id) {
   const c = conns.get(id); if (!c || !c.crank) return;
   const parts = c.crank.buf; c.crank = null;
@@ -1223,8 +1247,10 @@ function finishCranks(id) {
       if (fresh.length && m.crankSince) sendAlert('weak', id, m, 'Weak start' + (d ? ' · ' + d.name : ''), `The battery held only ${crankDip(fresh[fresh.length - 1]).toFixed(2)} V while starting. Check the battery soon.`, 0); }
     m.crankSince = m.cranks[m.cranks.length - 1].t + 1000;
   } else if (!m.crankSince) m.crankSince = Date.now() - 30 * DAY;
+  m.crankFetchedAt = Date.now();
   saveMeta(id, m); startPolling(id);
   if (recs.length && id === current) { toast(recs.length === 1 ? 'New engine start recorded' : recs.length + ' engine starts loaded'); render(); }
+  try { autoChargerCheck(id); } catch (e) { console.error(e); }
 }
 
 async function syncHistory(id) {
