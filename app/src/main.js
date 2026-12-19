@@ -8,6 +8,7 @@ import { ForegroundService } from '@capawesome-team/capacitor-android-foreground
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { Browser } from '@capacitor/browser';
 import { App } from '@capacitor/app';
+import { SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { SVC, WR, NT, REQ_REALTIME, REQ_HISTORY, REQ_FORCE_PREP, REQ_FORCE_GO, reqTime, reqCranks, parseCranks, decodePacket, parseRealtime, parseHistory } from './protocol.js';
 import { socFromVolt, CHARGING_V, BOOST_V, SURFACE_V, RUN_V, MIN2, HOUR, DAY, fmtF,
          histSeries, findStarts, morningRest, overnightDrain, grade } from './battery.js';
@@ -1136,6 +1137,9 @@ async function updateBg() {
     } else if (bgOn) { await ForegroundService.stopForegroundService(); bgOn = false; }
   } catch {}
 }
+// Keep the phone's own top bar (time, signal, battery) showing, with light icons on our dark screen
+try { SystemBars.setStyle({ style: SystemBarsStyle.Dark }).catch(() => {}); SystemBars.show().catch(() => {}); } catch {}
+App.addListener('resume', () => { try { SystemBars.setStyle({ style: SystemBarsStyle.Dark }).catch(() => {}); SystemBars.show().catch(() => {}); } catch {} });
 let lastAutoChk = 0;
 function onReading(id, r) {
   const m = meta(id); r.t = Date.now(); m.last = r;

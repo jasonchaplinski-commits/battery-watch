@@ -9,6 +9,12 @@
     "LocalNotifications": {
       "smallIcon": "ic_stat_bw",
       "iconColor": "#3ddc84"
+    },
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "DARK",
+      "hidden": false,
+      "initialViewportFitValueHint": "cover"
     }
   }
 }
