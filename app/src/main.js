@@ -1305,7 +1305,7 @@ async function connectDev(id, quiet) {
         const c = conns.get(id); if (c) { clearInterval(c.timer); conns.delete(id); }
         delete status[id]; updateWake(); render();
         setTimeout(autoConnect, 1500);              // dropped: start reconnecting right away
-      }, { timeout: 10000 });
+      }, { timeout: 7000 });
       await BleClient.startNotifications(id, SVC, NT, dv => onPacket(id, new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)));
       conns.set(id, { timer: null, histWant: null, since: Date.now() }); ok = true;
       startPolling(id);
@@ -1313,7 +1313,7 @@ async function connectDev(id, quiet) {
       const h = loadHist(id); if (!h || Date.now() - (h.synced || 0) > 20 * 60000) setTimeout(() => syncHistory(id), 9000);
     } catch (e) {
       try { await BleClient.disconnect(id); } catch {}
-      if (attempt === 1) { status[id] = 'Connecting… try 2'; if (id === current) render(); await new Promise(r => setTimeout(r, 1200)); }
+      if (attempt === 1) { status[id] = 'Connecting… try 2'; if (id === current) render(); await new Promise(r => setTimeout(r, 600)); }
     }
   }
   delete status[id]; connecting = false;
@@ -1327,7 +1327,7 @@ async function disconnectDev(id) {
 // Keep trying saved vehicles while the app is open. A quick scan first finds which starters are actually
 // in range (Android connects far more reliably to a device it has just seen), so we never sit through
 // timeouts for vehicles that aren't nearby, and the current vehicle goes first.
-let autoBusy = false, autoRuns = 0;
+let autoBusy = false, autoRuns = 0, directFail = 0;   // directFail: a direct try missed (truck away); scan for 30 s instead
 async function autoConnect() {
   if (document.visibilityState !== 'visible' || !devices.length || autoBusy || connecting || scanning) return;
   const want = devices.map(d => d.id).filter(id => !conns.has(id));
@@ -1335,6 +1335,11 @@ async function autoConnect() {
   if (!(await ensureBle())) return;
   autoBusy = true; autoRuns++;
   const seen = new Set();
+  // like Ancel: go straight to the vehicle you're looking at (Android remembers it), no scan first
+  if (current && want.includes(current) && meta(current).last && Date.now() - directFail > 30000) {
+    directFail = Date.now();
+    try { if (await connectDev(current, true)) { directFail = 0; autoBusy = false; if (want.length > 1) setTimeout(autoConnect, 1500); return; } } catch {}
+  }
   try {
     try {
       await BleClient.requestLEScan({ allowDuplicates: false }, res => { const id = res.device && res.device.deviceId; if (want.includes(id)) seen.add(id); });
@@ -1669,7 +1674,7 @@ App.addListener('resume', () => { autoConnect(); updateWake(); render(); });
 /* ---------- start ---------- */
 render();
 autoConnect();
-setInterval(autoConnect, 10000);
+setInterval(autoConnect, 4000);   // autoBusy keeps runs from overlapping
 setInterval(() => { if (!conns.size) render(); updateWake(); updateGlance(); updateBg(); }, 30000);
 setTimeout(() => { if (Object.keys(AL_DEF).some(alOn)) notifySetup(); updateBg(); }, 4000);
 setTimeout(() => checkUpdate(false), 3000);                                  // every time the app opens
