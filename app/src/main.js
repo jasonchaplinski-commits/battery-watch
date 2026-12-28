@@ -120,6 +120,8 @@ function batteryState(d, m) {
   const r = m.last; if (!r) return null;
   if (m.chg) return { charging: true, charger: true };
   if (r.volt >= RUN_V || isRunning(m)) return { charging: true };
+  if (m.gap && !m.gap.done && Date.now() - m.gap.to < 30 * 60000)
+    return { soc: socFromVolt(r.volt, d.type), conf: 'Medium', note: "Back in touch. Checking the starter's log for while the app was away, in case the truck ran." };
   const soc = socFromVolt(r.volt, d.type), since = Date.now() - (m.lastCharging || 0);
   let conf, note;
   // after a plug-in charger the surface charge is bigger and fades slower than after a drive:
@@ -1099,7 +1101,14 @@ function trackCharger(id, r, m) {
   if (w.length < 6) return false;
   const lo = Math.min(...w.map(p => p.v)), tail = w.slice(-4);
   let step = 0; for (let i = 1; i < tail.length; i++) step = Math.max(step, Math.abs(tail[i].v - tail[i - 1].v));
-  if (r.volt - lo >= 0.15 && step < 0.1 && tail[tail.length - 1].v >= tail[0].v - 0.01) { startCharger(id, m, now); return true; }
+  if (r.volt - lo >= 0.15 && step < 0.1 && tail[tail.length - 1].v >= tail[0].v - 0.01) {
+    // Nissan's fuel-saving mode also rises smoothly at 13.0-13.8 V. If we reconnected mid-drive that looks just like
+    // a charger, so first read the starter's start records for this connection: an engine start means alternator.
+    const cn = conns.get(id);
+    if (!cn || !m.crankFetchedAt || m.crankFetchedAt < cn.since) return false;
+    if (crankedSinceRest(id, m, w[0].t)) return false;
+    startCharger(id, m, now); return true;
+  }
   return false;
 }
 /* ---------- alerts (phone notifications) ---------- */
@@ -1166,7 +1175,9 @@ try { SystemBars.setStyle({ style: SystemBarsStyle.Dark }).catch(() => {}); Syst
 App.addListener('resume', () => { try { SystemBars.setStyle({ style: SystemBarsStyle.Dark }).catch(() => {}); SystemBars.show().catch(() => {}); } catch {} });
 let lastAutoChk = 0;
 function onReading(id, r) {
-  const m = meta(id); r.t = Date.now(); m.last = r;
+  const m = meta(id); r.t = Date.now();
+  if (m.last && r.t - m.last.t > 10 * 60000 && !(m.gap && !m.gap.done)) m.gap = { from: m.last.t, to: r.t };
+  m.last = r;
   const onCharger = trackCharger(id, r, m);
   if (!onCharger && r.volt >= RUN_V && (isRunning(m) || chargingCount(id, r.t) >= 3)) m.lastCharging = r.t;   // this reading makes 4
   if (r.tempC != null && (m.maxTemp == null || r.tempC > m.maxTemp)) m.maxTemp = r.tempC;
@@ -1207,6 +1218,17 @@ function onPacket(id, raw) {
   if (p[0] === 0xd1 && p[1] === 0x55 && p[2] === 0x0f) { if (c.forceAck) { c.forceAck(); c.forceAck = null; } return; }
   const r = parseRealtime(p); if (r) onReading(id, r);
 }
+// Fill in what happened while the app was away: running voltage in the starter's 2-minute log, or a recorded start,
+// moves "last charging" up so a battery that just drove home isn't called rested.
+function resolveGap(id) {
+  const m = meta(id), g = m.gap; if (!g || g.done) return;
+  const h = loadHist(id); if (!h || h.synced < g.to) return;
+  let lc = m.lastCharging || 0;
+  for (let i = h.v.length - 1; i >= 0; i--) { const t = h.t0 + i * MIN2; if (t < g.from - 10 * 60000) break; if (h.v[i] >= CHARGING_V) { lc = Math.max(lc, t); break; } }
+  (m.cranks || []).forEach(r => { if (r.t >= g.from - 60000 && r.t <= g.to && !(r.crankV != null && r.crankV >= 13.0) && crankDip(r) < 12.3) lc = Math.max(lc, r.t + 60000); });
+  if (lc > (m.lastCharging || 0)) m.lastCharging = Math.min(lc, g.to);
+  g.done = true; saveMeta(id, m);
+}
 function finishHistory(id) {
   const c = conns.get(id); if (!c || c.histWant == null) return;
   const all = new Uint8Array(c.histLen); let o = 0; c.histBuf.forEach(b => { all.set(b, o); o += b.length; });
@@ -1216,6 +1238,7 @@ function finishHistory(id) {
     const h = { t0: Math.floor(c.histT0 / MIN2) * MIN2, synced: Date.now(), v: recs.map(r => r.v) };
     if (!saveHist(id, h)) { h.v = h.v.slice(0, 6000); saveHist(id, h); }
     if (c.histManual) toast(`History synced — ${(recs.length * 2 / 60 / 24).toFixed(1)} days`);
+    try { resolveGap(id); } catch (e) { console.error(e); }
     try { checkReportAlert(id); } catch {}
   }
   c.histManual = false;
@@ -1247,15 +1270,20 @@ async function fetchCranks(id) {
 // start is recorded as a dip with hundreds of amps; clamping a charger on is recorded with the voltage going UP
 // (13 V+), or nothing at all. So a "drive" with no real start behind it, and none of Nissan's smart-charging
 // jumps, is a charger. A manual "it's the engine" always wins.
+// Did the engine crank since the battery was last seen resting? If we were watching just before (a reading under
+// 13 V within 5 min) only starts after that count; if we connected mid-run, any start since the last drive (12 h max).
+function crankedSinceRest(id, m, startT) {
+  const low = (liveBuf[id] || []).filter(p => p.t < startT && p.v < RUN_V).pop();
+  const since = low && startT - low.t <= 5 * 60000 ? low.t - 2 * 60000
+    : Math.max(Date.now() - 12 * HOUR, m.lastTrip ? m.lastTrip.end + 60000 : 0);
+  return (m.cranks || []).some(r => r.t >= since && !(r.crankV != null && r.crankV >= 13.0) && crankDip(r) < 12.3);
+}
 function autoChargerCheck(id) {
   const m = meta(id), tr = trips[id];
   if (!tr || m.chg || m.chgVeto || Date.now() - tr.start > 15 * 60000) return;
   if (!m.crankFetchedAt || m.crankFetchedAt < tr.start + 5000) return;                 // haven't read the start records since it began
   // look for a real start since the battery was last seen resting (or, if we connected mid-charge, since the last drive)
-  const low = (liveBuf[id] || []).filter(p => p.t < tr.start && p.v < RUN_V).pop();
-  const since = low && tr.start - low.t <= 5 * 60000 ? low.t - 2 * 60000
-    : Math.max(Date.now() - 12 * HOUR, m.lastTrip ? m.lastTrip.end + 60000 : 0);
-  if ((m.cranks || []).some(r => r.t >= since && !(r.crankV != null && r.crankV >= 13.0) && crankDip(r) < 12.3)) return;   // a real engine start
+  if (crankedSinceRest(id, m, tr.start)) return;   // a real engine start
   // no start: a charger, even one that pulses up and down (that looks like Nissan's smart charging, but the engine never cranked)
   startCharger(id, m, Date.now(), { start: tr.start, startSoc: tr.startSoc });
   if (m.chg) m.chg.auto = true;
@@ -1310,7 +1338,7 @@ async function connectDev(id, quiet) {
       conns.set(id, { timer: null, histWant: null, since: Date.now() }); ok = true;
       startPolling(id);
       setTimeout(() => fetchCranks(id), 2500);
-      const h = loadHist(id); if (!h || Date.now() - (h.synced || 0) > 20 * 60000) setTimeout(() => syncHistory(id), 9000);
+      const h = loadHist(id), mg = meta(id).gap; if (!h || Date.now() - (h.synced || 0) > 20 * 60000 || (mg && !mg.done)) setTimeout(() => syncHistory(id), 9000);
     } catch (e) {
       try { await BleClient.disconnect(id); } catch {}
       if (attempt === 1) { status[id] = 'Connecting… try 2'; if (id === current) render(); await new Promise(r => setTimeout(r, 600)); }
@@ -1687,6 +1715,23 @@ App.addListener('resume', () => { autoConnect(); updateWake(); render(); });
 
 /* ---------- start ---------- */
 render();
+// One-time cleanup: "charges" logged in the last 3 days that began within 8 h of a real engine start were the
+// alternator (app reconnected mid-drive in fuel-saving mode), not a plug-in charger. Remove them, and count that
+// time as running so the battery isn't called rested right after the drive.
+try { devices.forEach(d => {
+  const m = meta(d.id); if (m.fixFake1) return;
+  const real = t => (m.cranks || []).some(r => r.t <= t && r.t >= t - 8 * HOUR && !(r.crankV != null && r.crankV >= 13.0) && crankDip(r) < 12.3);
+  const fake = x => x && x.start > Date.now() - 3 * 24 * HOUR && real(x.start);
+  let removed = false;
+  if (m.chg && !m.chg.manual && fake(m.chg)) { m.lastCharging = Math.max(m.lastCharging || 0, m.chg.lastT || Date.now()); m.chg = null; removed = true; }
+  const keep = (m.chgHist || []).filter(x => { if (fake(x)) { m.lastCharging = Math.max(m.lastCharging || 0, x.end); removed = true; return false; } return true; });
+  if (removed) {
+    m.chgHist = keep; m.chgLog = (m.chgLog || []).filter(x => !fake(x));
+    if (m.chgDone && fake(m.chgDone)) delete m.chgDone;
+    delete m.chgEnd; delete m.gainK;   // the drive's gain may have been "calibrated" against the false rested reading
+  }
+  m.fixFake1 = true; saveMeta(d.id, m);
+}); } catch (e) { console.error(e); }
 autoConnect();
 setInterval(autoConnect, 4000);   // autoBusy keeps runs from overlapping
 setInterval(() => { if (!conns.size) render(); updateWake(); updateGlance(); updateBg(); }, 30000);
