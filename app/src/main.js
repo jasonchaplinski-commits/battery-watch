@@ -1060,6 +1060,16 @@ function trackCharger(id, r, m) {
   if (c) {
     if (now - c.lastT > 30 * 60000 && r.volt < RUN_V) { endCharger(m, c.lastT); return false; }   // app was away; charger long gone
     const dt = Math.min(15000, now - c.lastT); c.lastT = now;
+    // in its first 15 min, a "charger" reading well under any charger's voltage twice in a row was never a charger
+    // (odd readings on connect): drop it as if it never happened, giving back any charge it absorbed
+    if (!c.manual && now - c.start < 15 * 60000) {
+      c.lowN = r.volt < 12.6 ? (c.lowN || 0) + 1 : 0;
+      if (c.lowN >= 2) {
+        m.chgLog = (m.chgLog || []).filter(x => x.start !== c.start); m.chg = null;
+        if (c.absorbed) { m.chgHist = (m.chgHist || []).concat(c.absorbed.reverse()); const l = m.chgHist[m.chgHist.length - 1]; m.chgDone = { start: l.start, end: l.end, startSoc: l.startSoc, soc: l.soc }; }
+        delete trips[id]; return false;
+      }
+    }
     if (!c.manual && !c.auto) {   // turned out to be the engine: Nissan smart charging flips 0.3 V+ every few seconds
       const w = buf.filter(p => now - p.t <= 120000); let flips = 0;
       for (let i = 1; i < w.length; i++) if (Math.abs(w[i].v - w[i - 1].v) >= 0.3) flips++;
@@ -1284,6 +1294,9 @@ function autoChargerCheck(id) {
   if (!m.crankFetchedAt || m.crankFetchedAt < tr.start + 5000) return;                 // haven't read the start records since it began
   // look for a real start since the battery was last seen resting (or, if we connected mid-charge, since the last drive)
   if (crankedSinceRest(id, m, tr.start)) return;   // a real engine start
+  // a charger holds its voltage: need a full minute of readings at 13 V+ (a few odd readings on connect aren't a charger)
+  const w = (liveBuf[id] || []).filter(p => p.t >= Date.now() - 60000);
+  if (Date.now() - tr.start < 60000 || w.length < 4 || w.some(p => p.v < RUN_V) || !(m.last && m.last.volt >= RUN_V)) return;
   // no start: a charger, even one that pulses up and down (that looks like Nissan's smart charging, but the engine never cranked)
   startCharger(id, m, Date.now(), { start: tr.start, startSoc: tr.startSoc });
   if (m.chg) m.chg.auto = true;
@@ -1732,6 +1745,26 @@ try { devices.forEach(d => {
   }
   m.fixFake1 = true; saveMeta(d.id, m);
 }); } catch (e) { console.error(e); }
+// One-time cleanup 2: a "charge" that never reached charger voltage (odd readings on connect) never happened.
+try { devices.forEach(d => {
+  const m = meta(d.id); if (m.fixFake2) return;
+  const never = x => x && x.start > Date.now() - 3 * 24 * HOUR && (x.pts || []).length && Math.max(...x.pts.map(p => p.v || 0)) < RUN_V;
+  let removed = false;
+  if (m.chg && !m.chg.manual && never(m.chg)) { m.chg = null; removed = true; }
+  const keep = (m.chgHist || []).filter(x => { if (never(x)) { removed = true; return false; } return true; });
+  if (removed) {
+    m.chgLog = (m.chgLog || []).filter(x => !(x.start > Date.now() - 3 * 24 * HOUR) || keep.some(k => k.start === x.start));
+    m.chgHist = keep;
+    if (m.chgDone && !keep.some(k => k.end === m.chgDone.end)) delete m.chgDone;
+    if (m.chgEnd && m.chgEnd === m.lastCharging) {   // its "unplugged" time stood in for the last run: use the starter's log instead
+      const h = loadHist(d.id); let lc = 0;
+      if (h) for (let i = h.v.length - 1; i >= 0; i--) if (h.v[i] >= CHARGING_V) { lc = h.t0 + i * MIN2; break; }
+      m.lastCharging = lc || (m.lastTrip ? m.lastTrip.end : 0); delete m.chgEnd;
+    }
+  }
+  m.fixFake2 = true; saveMeta(d.id, m);
+}); } catch (e) { console.error(e); }
+try { render(); } catch {}
 autoConnect();
 setInterval(autoConnect, 4000);   // autoBusy keeps runs from overlapping
 setInterval(() => { if (!conns.size) render(); updateWake(); updateGlance(); updateBg(); }, 30000);
