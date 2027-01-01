@@ -121,7 +121,7 @@ function batteryState(d, m) {
   if (m.chg) return { charging: true, charger: true };
   if (r.volt >= RUN_V || isRunning(m)) return { charging: true };
   if (m.gap && !m.gap.done && Date.now() - m.gap.to < 30 * 60000)
-    return { soc: socFromVolt(r.volt, d.type), conf: 'Medium', note: "Back in touch. Checking the starter's log for while the app was away, in case the truck ran." };
+    return { soc: socFromVolt(r.volt, d.type), conf: 'Medium', checking: true, note: "Back in touch. Checking the starter's log for while the app was away, in case the truck ran." };
   const soc = socFromVolt(r.volt, d.type), since = Date.now() - (m.lastCharging || 0);
   let conf, note;
   // after a plug-in charger the surface charge is bigger and fades slower than after a drive:
@@ -259,7 +259,7 @@ setTimeout(markSeen, 120000);                           // keep the old "last se
 function visitSummary(d, m) {
   const from = visitFrom[d.id], now = Date.now();
   if (!from || now - from < 8 * HOUR || store.get('bw_visit_dismiss_' + d.id, 0) === from) return null;
-  const s = histSeries(loadHist(d.id)).concat((liveBuf[d.id] || []).map(p => ({ t: p.t, v: p.v }))).filter(p => p.t >= from - 6 * HOUR).sort((a, b) => a.t - b.t);
+  const s = markRuns(histSeries(loadHist(d.id)).concat((liveBuf[d.id] || []).map(p => ({ t: p.t, v: p.v }))).filter(p => p.t >= from - 6 * HOUR).sort((a, b) => a.t - b.t), m);
   if (s.length < 20) return null;
   const sess = chargeSessions(m);
   const inWin = s.filter(p => p.t >= from);
@@ -353,7 +353,8 @@ function renderBattery(d, m, live) {
       $('conf').textContent = 'Settling'; $('conf').style.color = 'var(--muted)';
     } else {
       soc = st.soc; const b = band(soc); col = b.col;
-      state = b.label + (st.conf === 'High' ? ' · rested' : '');
+      state = st.checking ? '… Checking' : b.label + (st.conf === 'High' ? ' · rested' : '');
+      if (st.checking) col = 'var(--muted)';
       if (soc >= 60 && soc < 80 && st.conf === 'High') setNote('Normal range', 'Smart charging keeps the battery around 70–80% on purpose. An overnight charger top-up about once a month helps it last.');
       else setNote(st.note);
       $('conf').textContent = st.conf; $('conf').style.color = { High: 'var(--good)', Medium: 'var(--warn)', Low: 'var(--bad)' }[st.conf];
@@ -399,6 +400,13 @@ const letter = sc => sc >= 3.85 ? 'A' : sc >= 3.5 ? 'A−' : sc >= 3.15 ? 'B+' :
 const gradeCol = sc => sc >= 3.5 ? 'var(--good)' : sc >= 2 ? '#ffb020' : '#ff6b6b';
 let reportCache = {};
 function chargeSessions(m) { return [...(m.chgHist || []), ...(m.chg ? [{ start: m.chg.start, end: Date.now() }] : [])]; }
+// Nissan's smart charging can run the engine with the alternator resting (about 12.0-12.6 V), which looks parked.
+// A recorded engine start marks a run for sure: treat 10 min before to 20 min after each start as running.
+function markRuns(s, m) {
+  const cr = (m.cranks || []).filter(r => !(r.crankV != null && r.crankV >= 13.0) && crankDip(r) < 12.3).map(r => r.t);
+  if (!cr.length) return s;
+  return s.map(p => cr.some(t => p.t >= t - 10 * 60000 && p.t <= t + 20 * 60000) ? { t: p.t, v: Math.max(p.v, RUN_V + 0.01) } : p);
+}
 function restedPts(s, type, sess) {
   const n = s.length, pre = new Int32Array(n + 1);
   for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + (s[i].v >= RUN_V ? 1 : 0);
@@ -463,7 +471,7 @@ function computeReport(d, m, days) {
   const h = loadHist(d.id), key = d.id + ':' + days, c = reportCache[key];
   if (c && c.synced === (h && h.synced) && Date.now() - c.at < 10 * 60000 && c.nCh === (m.chgHist || []).length && c.nCr === (m.cranks || []).length) return c.rep;
   const s = histSeries(h), sess = chargeSessions(m), cut = Date.now() - days * DAY;
-  const rp = restedPts(s, d.type, sess), rpw = rp.filter(p => p.t >= cut);
+  const rp = restedPts(markRuns(s, m), d.type, sess), rpw = rp.filter(p => p.t >= cut);
   const health = [], fixes = [], info = [];
   // ----- battery health: starts -----
   const cr = realCranks(m).filter(r => r.t >= cut && r.minV != null).map(r => ({ ...r, rawMin: r.minV, minV: crankDip(r), tc: r.tempC ?? tempAt(m, r.t) }));
@@ -1234,7 +1242,7 @@ function resolveGap(id) {
   const m = meta(id), g = m.gap; if (!g || g.done) return;
   const h = loadHist(id); if (!h || h.synced < g.to) return;
   let lc = m.lastCharging || 0;
-  for (let i = h.v.length - 1; i >= 0; i--) { const t = h.t0 + i * MIN2; if (t < g.from - 10 * 60000) break; if (h.v[i] >= CHARGING_V) { lc = Math.max(lc, t); break; } }
+  for (let i = 0; i < h.v.length; i++) { const t = h.t0 - i * MIN2; if (t < g.from - 10 * 60000) break; if (h.v[i] >= CHARGING_V) { lc = Math.max(lc, t); break; } }   // log is newest-first
   (m.cranks || []).forEach(r => { if (r.t >= g.from - 60000 && r.t <= g.to && !(r.crankV != null && r.crankV >= 13.0) && crankDip(r) < 12.3) lc = Math.max(lc, r.t + 60000); });
   if (lc > (m.lastCharging || 0)) m.lastCharging = Math.min(lc, g.to);
   g.done = true; saveMeta(id, m);
@@ -1758,7 +1766,7 @@ try { devices.forEach(d => {
     if (m.chgDone && !keep.some(k => k.end === m.chgDone.end)) delete m.chgDone;
     if (m.chgEnd && m.chgEnd === m.lastCharging) {   // its "unplugged" time stood in for the last run: use the starter's log instead
       const h = loadHist(d.id); let lc = 0;
-      if (h) for (let i = h.v.length - 1; i >= 0; i--) if (h.v[i] >= CHARGING_V) { lc = h.t0 + i * MIN2; break; }
+      if (h) for (let i = 0; i < h.v.length; i++) if (h.v[i] >= CHARGING_V) { lc = h.t0 - i * MIN2; break; }   // log is newest-first
       m.lastCharging = lc || (m.lastTrip ? m.lastTrip.end : 0); delete m.chgEnd;
     }
   }
